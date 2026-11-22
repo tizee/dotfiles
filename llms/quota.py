@@ -42,7 +42,6 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any, Callable, Optional
-from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 
@@ -289,82 +288,6 @@ class QuotaInfo:
             error_type=data.get("error_type"),
             fetched_at=data.get("fetched_at"),
         )
-
-
-def _credit_expiry(credit: ResetCredit) -> Optional[datetime]:
-    """When the credit runs out, or None when it does not.
-
-    A timestamp this code cannot read counts as "does not run out": such a
-    credit then waits behind every credit that does, instead of being spent
-    first. The Go side of this proxy (provider/codex/resets.go) reads it the
-    same way, and the two must agree on which credit a redeem spends.
-    """
-    if not credit.expires_at:
-        return None
-    try:
-        parsed = datetime.fromisoformat(credit.expires_at.replace("Z", "+00:00"))
-    except (TypeError, ValueError):
-        return None
-    # An offset-less time is as unreadable as a malformed one, since the
-    # comparison below would mix aware and naive datetimes.
-    return parsed if parsed.tzinfo is not None else None
-
-
-def select_credit(credits: list[ResetCredit], selector: str | None) -> ResetCredit:
-    """Pick one reset credit. The caller names one, or the soonest one goes.
-
-    No selector means the available credit that runs out first. A number is a
-    position in the listing, counting from 1, matching what the listing prints.
-    Anything else is a credit id. A credit that never runs out waits behind
-    every credit that does.
-
-    Raises ValueError when nothing matches or the named credit cannot be spent.
-    """
-    selector = (selector or "").strip()
-
-    if not selector:
-        available = [credit for credit in credits if credit.status == "available"]
-        if not available:
-            raise ValueError("the account holds no rate-limit reset to spend")
-
-        def runs_out_first(credit: ResetCredit) -> tuple[int, datetime]:
-            # A credit with no readable expiry sorts after every dated one.
-            expiry = _credit_expiry(credit)
-            return (1, datetime.max.replace(tzinfo=timezone.utc)) if expiry is None else (0, expiry)
-
-        return min(available, key=runs_out_first)
-
-    if selector.isdigit():
-        position = int(selector)
-        if position < 1 or position > len(credits):
-            raise ValueError(f"no credit {position}: the account holds {len(credits)}")
-        credit = credits[position - 1]
-        if credit.status != "available":
-            raise ValueError(f"credit {position} is {credit.status}, not available to spend")
-        return credit
-
-    for credit in credits:
-        if credit.id == selector and credit.status == "available":
-            return credit
-    raise ValueError(f"no available credit with id {selector!r}")
-
-
-def describe_reset_outcome(code: str, windows: int = 0) -> str:
-    """Say what spending a reset did, in the backend's own words."""
-    if code == "reset":
-        return "1 window started again" if windows == 1 else f"{windows} windows started again"
-    if code == "nothing_to_reset":
-        return "nothing to reset - no window has been used, and the reset is kept"
-    if code == "no_credit":
-        return "no reset left on the account"
-    if code == "already_redeemed":
-        return "that reset was already used"
-    return code or "the answer said nothing"
-
-
-# ============================================================================
-# Provider Interface - Abstract Base Class
-# ============================================================================
 
 
 class QuotaProvider(ABC):
@@ -943,165 +866,21 @@ class GLMQuotaProvider(QuotaProvider):
 
 
 class CodexQuotaProvider(QuotaProvider):
-    """Codex (ChatGPT API) quota provider — supports OAuth token refresh"""
+    """Display subscription quota; ai-proxy owns the Codex login."""
 
     name = "codex"
-    description = "Codex (chatgpt.com)"
-    API_URL = "https://chatgpt.com/backend-api/wham/usage"
-    RESET_CREDITS_URL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
-    # Spending a reset is a POST to a sibling of the listing path.
-    CONSUME_URL = RESET_CREDITS_URL + "/consume"
-
-    def __init__(self, auth_token: str, account_id: str, token_manager: Optional["TokenManager"] = None):
-        super().__init__("")
-        self.auth_token = auth_token
-        self.account_id = account_id
-        self.token_manager = token_manager
-
-    def _refresh_token_if_needed(self) -> bool:
-        """Try to refresh the auth token via TokenManager. Returns True if refreshed."""
-        if not self.token_manager:
-            return False
-        new_token = self.token_manager.force_refresh("codex")
-        if new_token:
-            self.auth_token = new_token
-            # Also update account_id if available
-            acct = self.token_manager.get_account_id("codex")
-            if acct:
-                self.account_id = acct
-            return True
-        return False
+    description = "Codex (ai-proxy CLI)"
 
     def get_api_endpoints(self) -> list[str]:
-        return [self.API_URL, self.RESET_CREDITS_URL]
+        return []
 
-    @classmethod
-    def from_codex_config(cls, token_manager: Optional["TokenManager"] = None) -> "CodexQuotaProvider":
-        """Create provider from Codex config files (~/.codex/auth.json).
-
-        Falls back to TokenManager if auth.json is not found but OAuth tokens exist.
-        """
-        # codex_dir = Path.home() / ".codex"
-        codex_dir = Path.home() / ".config" / "ai-proxy"
-
-        # Read auth token
-        auth_file = codex_dir / "auth.json"
-        if not auth_file.exists():
-            # Fallback to TokenManager OAuth tokens
-            if token_manager and token_manager.has_tokens("codex"):
-                token = token_manager.get_valid_token("codex")
-                account_id = token_manager.get_account_id("codex")
-                if token and account_id:
-                    return cls(token, account_id, token_manager=token_manager)
-            raise Exception(f"Codex auth file not found: {auth_file}")
-
-        auth_data = json.loads(auth_file.read_text())["openai"]
-
-        # Try different formats:
-        # 1. {"tokens": {"access_token": "...", "account_id": "..."}}
-        # 2. {"access_token": "...", "account_id": "..."}
-        # 3. {"access_token": "...", "expires_at": ...}
-        # 4. {"access": "...", "accountId": ...}
-
-        access_token = None
-        account_id = None
-
-        # Format 1: tokens key
-        if "tokens" in auth_data:
-            tokens = auth_data.get("tokens", {})
-            access_token = tokens.get("access_token")
-            account_id = tokens.get("account_id")
-
-        # Format 2: direct keys
-        if not access_token:
-            access_token = auth_data.get("access_token")
-        if not account_id:
-            account_id = auth_data.get("account_id")
-
-        # Format 4
-        if not access_token:
-            access_token = auth_data.get("access")
-        if not account_id:
-            account_id = auth_data.get("accountId")
-
-        if not access_token:
-            raise Exception("No access_token found in Codex auth file")
-
-        # Try to get account_id from token payload if not found
-        if not account_id:
-            try:
-                import base64
-                parts = access_token.split(".")
-                if len(parts) >= 2:
-                    payload = parts[1]
-                    # Add padding if needed
-                    padding = 4 - len(payload) % 4
-                    if padding != 4:
-                        payload += "=" * padding
-                    data = json.loads(base64.b64decode(payload))
-                    account_id = data.get("chatgpt_account_id")
-            except Exception:
-                pass
-
-        if not account_id:
-            raise Exception("No account_id found in Codex auth file")
-
-        return cls(access_token, account_id, token_manager=token_manager)
-
-    def _curl_request(
-        self,
-        url: str,
-        timeout: int = 30,
-        extra_headers: Optional[list[str]] = None,
-        method: str = "GET",
-        json_body: Optional[dict[str, Any]] = None,
-    ) -> dict:
-        """Send request using curl with Bearer auth"""
-        headers = [
-            "-H",
-            f"Authorization: Bearer {self.auth_token}",
-            "-H",
-            f"ChatGPT-Account-ID: {self.account_id}",
-            "-H",
-            "Accept: application/json",
-            "-H",
-            "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        ]
-        for header in extra_headers or []:
-            headers.extend(["-H", header])
-
-        cmd = ["curl", "-s", "-L", "--http1.1", "-X", method, *headers]
-        if json_body is not None:
-            cmd.extend(["-H", "Content-Type: application/json", "--data-raw", json.dumps(json_body)])
-        cmd.extend(["--max-time", str(timeout), url])
-
-        result = subprocess.run(cmd, capture_output=True, text=True)
-
-        if result.returncode != 0:
-            raise Exception(f"curl request failed: {result.stderr}")
-
-        text = result.stdout.strip()
-        if text.startswith(("<!DOCTYPE", "<!doctype", "<html", "<HTML")):
-            raise Exception(f"API returned HTML: {text[:200]}")
-
-        return json.loads(text)
-
-    def consume_reset_credit(self, credit_id: str, redeem_request_id: str | None = None) -> dict:
-        """Spend one rate-limit reset, starting the account's current windows again.
-
-        The credit is always named: left to the backend, it may spend a credit
-        that lasts longer than the one that runs out first. redeem_request_id
-        makes a retry of the same call spend the credit once.
-
-        Returns the backend's answer, e.g. {"code": "reset", "windows_reset": 2}.
-        """
-        if not credit_id:
-            raise ValueError("a credit id is required to spend a reset")
-        body = {
-            "credit_id": credit_id,
-            "redeem_request_id": redeem_request_id or str(uuid4()),
-        }
-        return self._curl_request(self.CONSUME_URL, method="POST", json_body=body)
+    @staticmethod
+    def _query(*args: str) -> dict:
+        result = subprocess.run(["ai-proxy", *args, "--json"], capture_output=True,
+                                text=True, timeout=30, check=False)
+        if result.returncode:
+            raise RuntimeError(result.stderr.strip() or f"ai-proxy exited {result.returncode}")
+        return json.loads(result.stdout)
 
     def _parse_reset_time(self, reset_at: int) -> tuple[Optional[str], Optional[str], Optional[str]]:
         """Parse reset timestamp (Unix) and calculate local time and duration"""
@@ -1200,18 +979,7 @@ class CodexQuotaProvider(QuotaProvider):
         decides which credit to spend from this list, so a wrong or stale list
         would spend the wrong credit. Raises on any failure.
         """
-        data = self._curl_request(
-            self.RESET_CREDITS_URL,
-            extra_headers=[
-                "OpenAI-Beta: codex-1",
-                "Originator: Codex Desktop",
-            ],
-        )
-        raw_error = data.get("error")
-        if raw_error:
-            message = raw_error.get("message") if isinstance(raw_error, dict) else str(raw_error)
-            raise Exception(message)
-
+        data = self._query("redeem", "list")
         info = QuotaInfo(
             provider=self.name,
             fetched_at=datetime.now(timezone.utc).isoformat(),
@@ -1222,7 +990,8 @@ class CodexQuotaProvider(QuotaProvider):
 
     def _do_fetch_api(self, quota_info: QuotaInfo) -> None:
         """Core API fetching logic (extracted for retry on auth failure)."""
-        data = self._curl_request(self.API_URL)
+        payload = self._query("quota", "codex")
+        data = payload["usage"]
         quota_info.raw_response = data
 
         # Parse Codex response structure
@@ -1275,12 +1044,9 @@ class CodexQuotaProvider(QuotaProvider):
                     },
                 )
 
-        try:
-            reset_info = self.fetch_reset_credits()
-            quota_info.reset_credit_count = reset_info.reset_credit_count
-            quota_info.reset_credits = reset_info.reset_credits
-        except Exception as e:
-            quota_info.reset_credits_error = str(e)
+        if "reset_credits" in payload:
+            self._apply_reset_credits(quota_info, payload["reset_credits"])
+        quota_info.reset_credits_error = payload.get("reset_credits_error")
 
     def fetch_quota(self) -> QuotaInfo:
         """Fetch Codex quota with auto token-refresh on auth failure."""
@@ -1292,17 +1058,6 @@ class CodexQuotaProvider(QuotaProvider):
         try:
             self._do_fetch_api(quota_info)
         except Exception as e:
-            # Try token refresh + retry once
-            if self._refresh_token_if_needed():
-                try:
-                    quota_info = QuotaInfo(
-                        provider=self.name,
-                        fetched_at=datetime.now(timezone.utc).isoformat(),
-                    )
-                    self._do_fetch_api(quota_info)
-                    return quota_info
-                except Exception:
-                    pass
             quota_info.error = str(e)
             quota_info.error_type = "client"
 
@@ -2454,17 +2209,12 @@ class ProviderRegistry:
         """Get a provider instance by name.
 
         token_manager, if provided, enables OAuth token-based auth for
-        supported providers (Claude, Codex) with auto-refresh capability.
+        Claude with auto-refresh capability.
         """
         provider_class = cls._providers.get(name)
         if provider_class:
             if name == "codex":
-                try:
-                    return CodexQuotaProvider.from_codex_config(
-                        token_manager=token_manager
-                    )
-                except Exception:
-                    return None
+                return CodexQuotaProvider("")
             if name == "opencode":
                 try:
                     return OpenCodeQuotaProvider.from_keys_file()
@@ -2669,7 +2419,6 @@ class CookieManager:
         profile = profile or self.profile or os.environ.get("QUOTA_PROFILE")
 
         # Provider-specific cookie requirements
-        # Codex uses auth token from ~/.codex/auth.json, not cookies
         host_patterns = {
             "claude": "claude.ai",
             "minimax": "minimaxi.com",
@@ -2720,7 +2469,6 @@ class CookieManager:
                     continue
                 if provider_name == "deepseek" and "HWWAFSESID" not in cookies:
                     continue
-                # Codex uses auth token from ~/.codex/auth.json, verified separately
 
                 # Cache the essential cookies for next time
                 self._save_cached_cookies(provider_name, cookies)
@@ -2741,11 +2489,10 @@ class TokenManager:
 
     Tokens are persisted to /tmp/quota_cache/tokens.json (0o600).
     Supports automatic refresh via OAuth refresh_token grant for
-    Claude and Codex providers.
+    the Claude provider.
 
     Public OAuth client_ids (community-known, same as the iOS widget uses):
       Claude:  9d1c250a-e61b-44d9-88ed-5944d1962f5e
-      Codex:   app_EMoamEEZ73f0CkXaXp7hrann
     """
 
     TOKEN_FILE = Path("/tmp/quota_cache/tokens.json")
@@ -2754,10 +2501,6 @@ class TokenManager:
         "claude": {
             "refresh_url": "https://console.anthropic.com/v1/oauth/token",
             "client_id": "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
-        },
-        "codex": {
-            "refresh_url": "https://auth.openai.com/oauth/token",
-            "client_id": "app_EMoamEEZ73f0CkXaXp7hrann",
         },
     }
 
@@ -2866,9 +2609,6 @@ class TokenManager:
             "refresh_token": data.get("refresh_token", refresh_token),
             "expires_at": time.time() + data.get("expires_in", 3600),
         }
-        # Preserve account_id for codex
-        if "account_id" in tok:
-            new_token["account_id"] = tok["account_id"]
         self._tokens[provider] = new_token
         self._save()
 
@@ -2882,7 +2622,7 @@ class TokenManager:
         self._ensure_loaded()
         count = 0
         for provider, tok in data.items():
-            if not isinstance(tok, dict):
+            if provider not in self.OAUTH_CONFIG or not isinstance(tok, dict):
                 continue
             access_token = tok.get("access_token") or tok.get("accessToken")
             refresh_token = tok.get("refresh_token") or tok.get("refreshToken")
@@ -2901,24 +2641,12 @@ class TokenManager:
                 "refresh_token": refresh_token or "",
                 "expires_at": expires_at or (time.time() + 3600),
             }
-            account_id = tok.get("account_id") or tok.get("accountId")
-            if account_id:
-                imported["account_id"] = account_id
-
             self._tokens[provider] = imported
             count += 1
 
         if count > 0:
             self._save()
         return count
-
-    def get_account_id(self, provider: str) -> Optional[str]:
-        """Get account_id for a provider (needed by Codex)."""
-        self._ensure_loaded()
-        tok = self._tokens.get(provider)
-        if tok:
-            return tok.get("account_id")
-        return None
 
     def clear(self, provider: Optional[str] = None) -> None:
         """Clear tokens for a provider, or all if provider is None."""
@@ -3477,7 +3205,7 @@ def print_reset_credits(holdings: QuotaInfo) -> None:
         print(f"  {position}. {(credit.id or ''):<{width}}  {credit.status:<10} {runs_out}")
 
 
-def run_codex_resets(args: argparse.Namespace, token_manager: "TokenManager") -> int:
+def run_codex_resets(args: argparse.Namespace) -> int:
     """Read or spend the Codex account's rate-limit resets.
 
     Both paths talk to the account live. They never use the debounce cache,
@@ -3491,55 +3219,26 @@ def run_codex_resets(args: argparse.Namespace, token_manager: "TokenManager") ->
         return 1
 
     try:
-        provider = CodexQuotaProvider.from_codex_config(token_manager=token_manager)
-    except Exception as e:
-        # The resets belong to the ChatGPT account, which the proxy holds the
-        # sign-in for. Name the way out, not just the missing file.
-        print(f"Codex auth unavailable: {e}", file=sys.stderr)
-        print("Run `ai-proxy login codex` to sign the account in.", file=sys.stderr)
-        return 1
+        if args.list_resets:
+            holdings = CodexQuotaProvider("").fetch_reset_credits()
+            if args.json:
+                print(json.dumps(holdings.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print_reset_credits(holdings)
+            return 0
 
-    try:
-        holdings = provider.fetch_reset_credits()
-    except Exception as e:
-        print(f"Could not read Codex rate-limit resets: {e}", file=sys.stderr)
-        return 1
-
-    if args.list_resets:
+        # Let Go select and confirm the credit using one account snapshot.
+        command = ["ai-proxy", "redeem", "use"]
+        if args.yes:
+            command.append("--yes")
         if args.json:
-            print(json.dumps(holdings.to_dict(), indent=2, ensure_ascii=False))
-        else:
-            print_reset_credits(holdings)
-        return 0
-
-    try:
-        credit = select_credit(holdings.reset_credits, args.redeem or None)
-    except ValueError as e:
-        print(e, file=sys.stderr)
+            command.append("--json")
+        if args.redeem:
+            command.extend(["--", args.redeem])
+        return subprocess.run(command, check=False).returncode
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        print(f"Could not query Codex resets: {exc}", file=sys.stderr)
         return 1
-
-    if not args.yes:
-        runs_out = f", runs out {credit.expires_in}" if credit.expires_in else ""
-        print(f"Spend reset {credit.id}{runs_out} on the Codex account?")
-        print("It starts the current windows again and cannot be undone. [y/N] ", end="", flush=True)
-        if sys.stdin.readline().strip().lower() not in ("y", "yes"):
-            print("Nothing spent.", file=sys.stderr)
-            return 1
-
-    try:
-        outcome = provider.consume_reset_credit(credit.id)
-    except Exception as e:
-        print(f"Could not spend the reset: {e}", file=sys.stderr)
-        return 1
-
-    code = outcome.get("code", "")
-    windows = outcome.get("windows_reset") or 0
-    if args.json:
-        print(json.dumps({**outcome, "credit_id": credit.id}, indent=2, ensure_ascii=False))
-    else:
-        print(f"{credit.id}: {describe_reset_outcome(code, windows)}")
-    # Only "reset" spent a credit; the other outcomes left the account alone.
-    return 0 if code == "reset" else 1
 
 
 # ============================================================================
@@ -3589,7 +3288,7 @@ Codex Rate-Limit Resets:
     --redeem asks before spending. It cannot be undone, and only an outcome
     of "reset" spent a credit; the others leave the account alone.
 
-OAuth Token Auth (Claude / Codex):
+OAuth Token Auth (Claude only; for Codex use ai-proxy login codex):
     Use --import-tokens to import OAuth tokens for refresh-based auth.
     Token file format: {"claude": {"access_token": "...", "refresh_token": "..."}, ...}
     Tokens are persisted to /tmp/quota_cache/tokens.json (0o600).
@@ -3708,7 +3407,7 @@ OAuth Token Auth (Claude / Codex):
                 file=sys.stderr,
             )
             return 1
-        return run_codex_resets(args, token_manager)
+        return run_codex_resets(args)
 
     # Initialize debounce manager and cookie manager (always needed for cache clearing)
     dm = DebounceManager(interval_seconds=args.debounce) if args.debounce > 0 else DebounceManager()
@@ -3772,7 +3471,6 @@ OAuth Token Auth (Claude / Codex):
             # concurrent API calls from multiple agents
             def make_fetcher(pname: str) -> Callable[[], QuotaInfo]:
                 def _fetch() -> QuotaInfo:
-                    # Codex uses its own auth from ~/.codex/
                     if pname in TOKEN_BASED_PROVIDERS:
                         try:
                             provider = ProviderRegistry.get(
@@ -3817,7 +3515,6 @@ OAuth Token Auth (Claude / Codex):
             results.append(quota_info)
         else:
             # No debounce: fetch directly with auto-retry on cookie errors
-            # Codex uses its own auth from ~/.codex/
             if provider_name in TOKEN_BASED_PROVIDERS:
                 try:
                     provider = ProviderRegistry.get(
