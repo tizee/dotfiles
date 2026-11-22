@@ -3,7 +3,7 @@
 Multi-Provider Quota Checker
 
 A clean architecture implementation for querying coding plan quotas
-from different AI providers (Claude, MiniMax, etc.).
+from different AI providers (Claude, MiniMax, Google Antigravity, etc.).
 
 Usage:
     # Query all registered providers
@@ -12,6 +12,7 @@ Usage:
     # Query specific provider
     python3 quota.py --provider claude
     python3 quota.py --provider minimax
+    python3 quota.py --provider antigravity
 
     # Raw JSON output (for scripts)
     python3 quota.py --provider claude --json
@@ -35,6 +36,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlencode
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone, timedelta
@@ -2369,6 +2371,65 @@ def refresh_peak_valley(quota_info: QuotaInfo) -> None:
 
 
 # ============================================================================
+# Antigravity Provider Implementation
+# ============================================================================
+
+
+class AntigravityQuotaProvider(QuotaProvider):
+    """Google Antigravity quota, served by the local ai-proxy daemon."""
+
+    name = "antigravity"
+    description = "Google Antigravity (local ai-proxy)"
+    DEFAULT_URL = "http://127.0.0.1:8082/antigravity/quota"
+
+    def __init__(self, cookie_header: str = ""):
+        super().__init__(cookie_header)
+
+    def _url(self) -> str:
+        base = os.environ.get("ANTIGRAVITY_QUOTA_URL", self.DEFAULT_URL)
+        model = os.environ.get("ANTIGRAVITY_MODEL", "").strip()
+        if not model:
+            return base
+        separator = "&" if "?" in base else "?"
+        return f"{base}{separator}{urlencode({'model': model})}"
+
+    def get_api_endpoints(self) -> list[str]:
+        return [self._url()]
+
+    def fetch_quota(self) -> QuotaInfo:
+        info = QuotaInfo(
+            provider=self.name,
+            fetched_at=datetime.now(timezone.utc).isoformat(),
+        )
+        try:
+            request = urllib.request.Request(
+                self._url(), headers={"Accept": "application/json"}
+            )
+            with urllib.request.urlopen(request, timeout=10) as response:
+                data = json.load(response)
+        except urllib.error.HTTPError as exc:
+            info.error = f"HTTP {exc.code}: {exc.reason}"
+            info.error_type = "server"
+            return info
+        except Exception as exc:
+            info.error = f"ai-proxy unreachable: {exc}"
+            info.error_type = "client"
+            return info
+
+        if data.get("error"):
+            error = data["error"]
+            info.error = error.get("message") if isinstance(error, dict) else str(error)
+            info.error_type = "server"
+            return info
+
+        parsed = QuotaInfo.from_dict(data)
+        parsed.provider = self.name
+        if not parsed.fetched_at:
+            parsed.fetched_at = info.fetched_at
+        return parsed
+
+
+# ============================================================================
 # Provider Registry
 # ============================================================================
 
@@ -2385,7 +2446,7 @@ class ProviderRegistry:
         return provider_class
 
     # Providers that resolve their own credentials (no Firefox cookies)
-    TOKEN_BASED = {"codex", "deepseek", "opencode"}
+    TOKEN_BASED = {"codex", "deepseek", "opencode", "antigravity"}
 
     @classmethod
     def get(cls, name: str, cookie_header: str,
@@ -2409,6 +2470,8 @@ class ProviderRegistry:
                     return OpenCodeQuotaProvider.from_keys_file()
                 except Exception:
                     return None
+            if name == "antigravity":
+                return AntigravityQuotaProvider()
             # Claude gets token_manager injected; it decides OAuth vs cookie
             if name == "claude":
                 return provider_class(cookie_header, token_manager=token_manager)
@@ -2435,6 +2498,7 @@ ProviderRegistry.register(CodexQuotaProvider)
 ProviderRegistry.register(DoubaoQuotaProvider)
 ProviderRegistry.register(DeepSeekQuotaProvider)
 ProviderRegistry.register(OpenCodeQuotaProvider)
+ProviderRegistry.register(AntigravityQuotaProvider)
 
 
 # ============================================================================
@@ -3209,6 +3273,16 @@ def clear_provider_cookie_cache(provider: str, cache_dir: Path) -> None:
         pass
 
 
+def quota_cache_key(provider: str) -> str:
+    """Cache per Antigravity model; its pools differ by model family."""
+    if provider != "antigravity":
+        return provider
+    model = os.environ.get("ANTIGRAVITY_MODEL", "").strip()
+    if not model:
+        return provider
+    return f"antigravity_{re.sub(r'[^A-Za-z0-9_.-]+', '_', model)}"
+
+
 # ============================================================================
 # Debounce Manager (for status bar usage)
 # ============================================================================
@@ -3738,7 +3812,7 @@ OAuth Token Auth (Claude / Codex):
                 return _fetch
 
             quota_info = dm.fetch_or_cached(
-                provider_name, make_fetcher(provider_name), force=args.force
+                quota_cache_key(provider_name), make_fetcher(provider_name), force=args.force
             )
             results.append(quota_info)
         else:
