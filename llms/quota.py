@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import random
 import re
 import sqlite3
 import subprocess
@@ -3001,16 +3002,6 @@ def clear_provider_cookie_cache(provider: str, cache_dir: Path) -> None:
         pass
 
 
-def quota_cache_key(provider: str) -> str:
-    """Cache per Antigravity model; its pools differ by model family."""
-    if provider != "antigravity":
-        return provider
-    model = os.environ.get("ANTIGRAVITY_MODEL", "").strip()
-    if not model:
-        return provider
-    return f"antigravity_{re.sub(r'[^A-Za-z0-9_.-]+', '_', model)}"
-
-
 # ============================================================================
 # Debounce Manager (for status bar usage)
 # ============================================================================
@@ -3033,6 +3024,11 @@ class DebounceManager:
 
     DEFAULT_CACHE_DIR = Path("/tmp/quota_cache")
     DEFAULT_INTERVAL = 60
+    # Each cache entry lives interval * U(1 - JITTER, 1 + JITTER), drawn once
+    # when the entry is written, so refreshes never fall on a fixed cadence.
+    # Redrawing on every freshness check would pull the lifetime toward the
+    # lower bound, because the statusline checks every few seconds.
+    JITTER = 0.25
     LOCK_STALE_SECONDS = 300  # consider lock stale after 5 minutes
 
     def __init__(self, interval_seconds: int = DEFAULT_INTERVAL, cache_dir: Optional[Path] = None):
@@ -3075,7 +3071,7 @@ class DebounceManager:
         if isinstance(data, dict) and "error" in data:
             if data.get("error_type", "client") == "client":
                 return False
-        return time.time() - entry.get("_time", 0) < self.interval
+        return time.time() - entry.get("_time", 0) < entry.get("_ttl", self.interval)
 
     def _get_stale_data(self, provider: str) -> Optional[dict]:
         """Return cached data regardless of freshness (for stale-while-revalidate)."""
@@ -3092,8 +3088,9 @@ class DebounceManager:
         return None
 
     def set_cache(self, provider: str, data: dict) -> None:
-        """Cache result for provider (atomic write)"""
-        self._write_provider(provider, {"_time": time.time(), "data": data})
+        """Cache result for provider (atomic write) with a jittered lifetime."""
+        ttl = self.interval * random.uniform(1 - self.JITTER, 1 + self.JITTER)
+        self._write_provider(provider, {"_time": time.time(), "_ttl": ttl, "data": data})
 
     def fetch_or_cached(
         self, provider: str, fetch_fn: "Callable[[], QuotaInfo]", force: bool = False
@@ -3510,7 +3507,7 @@ OAuth Token Auth (Claude only; for Codex use ai-proxy login codex):
                 return _fetch
 
             quota_info = dm.fetch_or_cached(
-                quota_cache_key(provider_name), make_fetcher(provider_name), force=args.force
+                provider_name, make_fetcher(provider_name), force=args.force
             )
             results.append(quota_info)
         else:

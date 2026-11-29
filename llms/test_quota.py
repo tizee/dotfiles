@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import patch
 
 import quota
@@ -265,6 +268,73 @@ class DeepSeekPeakPricingTests(unittest.TestCase):
         quota.refresh_peak_valley(info)
 
         self.assertEqual(info.sessions["current"].extra["peak_valley_is_peak"], "untouched")
+
+
+class DebounceJitterTests(unittest.TestCase):
+    """Refreshes do not land on a fixed cadence, and each cache entry keeps one lifetime."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dm = quota.DebounceManager(interval_seconds=600, cache_dir=Path(self.tmp.name))
+
+    def cache_at(self, written: float, draw: float) -> None:
+        with patch("quota.time.time", return_value=written), \
+             patch("quota.random.uniform", return_value=draw):
+            self.dm.set_cache("antigravity", {"provider": "antigravity"})
+
+    def fresh_at(self, now: float) -> bool:
+        with patch("quota.time.time", return_value=now):
+            return self.dm.get_cached("antigravity") is not None
+
+    def test_lifetime_is_drawn_inside_the_jitter_band(self) -> None:
+        with patch("quota.random.uniform", return_value=1.0) as uniform:
+            self.dm.set_cache("antigravity", {"provider": "antigravity"})
+        low, high = uniform.call_args.args
+        self.assertLess(low, 1.0)
+        self.assertGreater(high, 1.0)
+
+    def test_short_draw_expires_before_the_base_interval(self) -> None:
+        self.cache_at(written=1000.0, draw=0.75)
+        self.assertTrue(self.fresh_at(1000.0 + 449))
+        self.assertFalse(self.fresh_at(1000.0 + 451))
+
+    def test_long_draw_outlives_the_base_interval(self) -> None:
+        self.cache_at(written=1000.0, draw=1.25)
+        self.assertTrue(self.fresh_at(1000.0 + 700))
+        self.assertFalse(self.fresh_at(1000.0 + 751))
+
+    def test_freshness_checks_do_not_redraw_the_lifetime(self) -> None:
+        self.cache_at(written=1000.0, draw=1.25)
+        with patch("quota.random.uniform", return_value=0.5) as uniform:
+            self.assertTrue(self.fresh_at(1000.0 + 700))
+        uniform.assert_not_called()
+
+    def test_entry_written_before_jitter_keeps_the_base_interval(self) -> None:
+        path = Path(self.tmp.name) / "antigravity.json"
+        path.write_text(json.dumps({"_time": 1000.0, "data": {"provider": "antigravity"}}))
+        self.assertTrue(self.fresh_at(1000.0 + 599))
+        self.assertFalse(self.fresh_at(1000.0 + 601))
+
+
+class AntigravityCacheKeyTests(unittest.TestCase):
+    """One quota summary covers every Antigravity model group, so models share one fetch."""
+
+    def test_switching_models_reuses_the_cached_summary(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        summary = quota.QuotaInfo(provider="antigravity")
+        argv = ["quota.py", "-p", "antigravity", "--json", "--debounce", "600"]
+
+        with patch.object(quota.DebounceManager, "DEFAULT_CACHE_DIR", Path(tmp.name)), \
+             patch.object(quota.AntigravityQuotaProvider, "fetch_quota", return_value=summary) as fetch, \
+             patch.object(sys, "argv", argv):
+            for model in ("antigravity/gemini-4-neon-high", "antigravity/gemini-4-hydrogen-high"):
+                with patch.dict(os.environ, {"ANTIGRAVITY_MODEL": model}), \
+                     redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    quota.main()
+
+        self.assertEqual(fetch.call_count, 1)
 
 
 if __name__ == "__main__":
