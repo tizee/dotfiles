@@ -574,9 +574,9 @@ models:
       only:
       - google-vertex/global
   headers:
-    HTTP-Referer: https://github.com/tizee/zhu
-    X-OpenRouter-Title: ZHU Agent
     X-OpenRouter-Categories: cli-agent
+    X-OpenRouter-Title: ZHU Agent
+    HTTP-Referer: https://github.com/tizee/zhu
   aliases: []
   context_window: 1000000
   image: true
@@ -595,9 +595,9 @@ models:
   max_tokens: null
   extra_body: {}
   headers:
-    HTTP-Referer: https://github.com/tizee/zhu
     X-OpenRouter-Categories: cli-agent
     X-OpenRouter-Title: ZHU Agent
+    HTTP-Referer: https://github.com/tizee/zhu
   aliases: []
   context_window: 512000
   image: true
@@ -740,7 +740,7 @@ models:
   transport: auto
   cache_ttl: null
   temperature: null
-- model_id: codex-astra
+- model_id: codex-astra6
   model_name: codex/gpt-6-astra
   api_base: http://127.0.0.1:8082/openai/
   api_key_name: ai-proxy
@@ -758,8 +758,45 @@ models:
   transport: auto
   cache_ttl: null
   temperature: null
-- model_id: codex-sol
+- model_id: codex-sol61
   model_name: codex/gpt-6.1-sol
+  api_base: http://127.0.0.1:8082/openai/
+  api_key_name: ai-proxy
+  api_format: openai_responses_websocket
+  can_stream: true
+  max_tokens: null
+  extra_body: {}
+  headers: {}
+  aliases: []
+  context_window: 1000000
+  image: true
+  thinking_mode: enabled
+  effort: low
+  reserves_output_tokens: false
+  transport: auto
+  cache_ttl: null
+  temperature: null
+  context_remaining_tool: true
+- model_id: codex-astra
+  model_name: codex/gpt-6.2-astra
+  api_base: http://127.0.0.1:8082/openai/
+  api_key_name: ai-proxy
+  api_format: openai_responses_websocket
+  can_stream: true
+  max_tokens: null
+  extra_body: {}
+  headers: {}
+  aliases: []
+  context_window: 1000000
+  image: true
+  thinking_mode: enabled
+  effort: low
+  reserves_output_tokens: false
+  transport: auto
+  cache_ttl: null
+  temperature: null
+- model_id: codex-sol
+  model_name: codex/gpt-6.2-sol
   api_base: http://127.0.0.1:8082/openai/
   api_key_name: ai-proxy
   api_format: openai_responses_websocket
@@ -828,6 +865,42 @@ models:
   image: true
   thinking_mode: enabled
   effort: max
+  reserves_output_tokens: false
+  transport: auto
+  cache_ttl: null
+  temperature: null
+- model_id: opencode-gemini-argon
+  model_name: gemini-4-argon
+  api_base: https://opencode.ai/inference/go/google/v1beta
+  api_key_name: opencode
+  api_format: google
+  can_stream: true
+  max_tokens: null
+  extra_body: {}
+  headers: {}
+  aliases: []
+  context_window: 1048576
+  image: true
+  thinking_mode: enabled
+  effort: max
+  reserves_output_tokens: false
+  transport: auto
+  cache_ttl: null
+  temperature: null
+- model_id: opencode-jev-free
+  model_name: jev-1.13-free
+  api_base: https://opencode.ai/inference/systemone/v1/systemone
+  api_key_name: opencode
+  api_format: systemone
+  can_stream: true
+  max_tokens: null
+  extra_body: {}
+  headers: {}
+  aliases: []
+  context_window: 64000
+  image: false
+  thinking_mode: null
+  effort: null
   reserves_output_tokens: false
   transport: auto
   cache_ttl: null
