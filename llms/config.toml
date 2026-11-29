@@ -4,35 +4,187 @@
 [agent]
 model = "opencode-ds-flash"
 background_model = "ds-flash-nothink"
+# classify_model = "inherit" # Optional: unset -> background_model; "inherit" -> session model
 subagent_model = "opencode-ds-flash"
 compact_model = "opencode-ds-flash"
 # Cache-fork summary (FEAT-531): on a warm Anthropic-format session the
 # session model summarizes via its cached prompt; otherwise ds-flash extracts.
-compact_summarizer = "fork"
-permission_mode = "yolo"
+compact_summarizer = "fork" # "auto" | "fork" | "extract"
+compact_max_tokens = 16384
+model_max_tokens = 65536
+background_model_max_tokens = 2048
+background_model_effort = "low" # "low" | "medium" | "high" | "xhigh" | "max"
 user_agent_name = "claude-cli/2.1.302 (external, cli)"
+permission_mode = "yolo" # "default" | "accept_edits" | "plan" | "yolo"
+tool_execution_mode = "parallel" # "parallel" | "sequential"
+eager_tool_invocation = true
 verify_completion = false
 verification_model = "opencode-ds-flash"
-
-[agent.websearch]
-endpoint = "https://test.8421044.xyz:8443"
-key_file = "~/.config/sift/client.key"
+env_dirs = [
+    ".llms",
+    ".claude",
+    ".agent",
+]
+disallowed_tools = []
+stream_rules = []
+# Example [[agent.stream_rules]]:
+# [[agent.stream_rules]]
+# id = "no-todo"
+# pattern = "TODO:"
+# message = "Resolve TODO before finishing"
+# paths = ["*.rs"]
+# interrupt_mode = "always" # "always" | "prose-only" | "tool-only" | "never"
+# repeat_mode = "after-gap" # "after-gap" | "once"
 
 [agent.permissions]
 allow = []
-deny = ["Read(./.env)", "Read(./keys.json)", "Bash(rm -rf /*)", "Bash(rm -rf ~*)", "Bash(git clean -*)", "Bash(find * -delete*)"]
+deny = [
+    "Read(./.env)",
+    "Read(./keys.json)",
+    "Bash(rm -rf /*)",
+    "Bash(rm -rf ~*)",
+    "Bash(git clean -*)",
+    "Bash(find * -delete*)",
+]
 ask = []
 
+[agent.context]
+enabled = true
+additional_paths = []
+max_file_size = 102400
+max_total_size = 512000
+git_status_max_lines = 20
+git_recent_commits_count = 3
+
+[agent.cache]
+cleanup_period_days = 30
+
+[agent.history]
+prompt_max = 42
+
+[agent.retry]
+enabled = true
+max_retries = 10
+base_delay_ms = 2000
+max_delay_ms = 60000
+exponential_base = 2.0
+retryable_codes = [
+    429,
+    500,
+    502,
+    503,
+    504,
+]
+
+[agent.bash]
+default_timeout_ms = 60000
+max_timeout_ms = 600000
+# LLM-facing shell output budget in characters (FEAT-630). The model may ask
+# for more per call with `max_output_chars`, up to max_output_length.
+default_output_length = 10000
+max_output_length = 50000
+
+[agent.bash.sandbox]
+mode = "auto_allow" # "off" | "regular" | "auto_allow"
+allow_unsandboxed_fallback = true
+strict_mode = false
+excluded_commands = []
+additional_excluded_commands = [
+    "java",
+    "javac",
+    "jar",
+    "jshell",
+    "jdb",
+    "mvn",
+    "./mvnw",
+    "gradle",
+    "./gradlew",
+]
+allowed_write_paths = [
+    "/tmp",
+    "/private/tmp",
+    "/var/folders",
+    "/private/var/folders",
+    "/dev/stdout",
+    "/dev/stderr",
+    "/dev/null",
+    "/dev/tty",
+    "~/.cache",
+]
+additional_allowed_write_paths = [
+    "/Users/tizee/.cargo/",
+    "~/.local",
+    "~/projects/gopath",
+    "~/.osay",
+    "~/.config",
+    "~/.yaw/",
+    "~/Library/Application Support/obsidian/",
+    "~/.cache",
+    "/Users/tizee/Library/Caches/go-build",
+    "/Users/tizee/Library/Caches",
+    "~/.cargo/",
+]
+denied_within_allowed = []
+additional_deny_read = []
+protected_subdirs = [
+    ".llm",
+    ".claude",
+]
+additional_protected_subdirs = []
+
+[agent.hooks]
+intercept = []
+observe = []
+# [[agent.hooks.intercept]]
+# op = "tool.call"
+# command = "..."
+# tools = ["Bash"]
+# [[agent.hooks.observe]]
+# event = "post_tool_use"
+# command = "..."
+
 [agent.ui]
+auto_resolve_mentions = true
 invert_diff_colors = true
+tui_mode = "alt-screen" # "alt-screen" | "inline"
+streaming = true
+collapse_thinking = false
+tool_calls = "grouped" # "grouped" | "all"
+dvd = true
 
 [agent.ui.statusline]
 command = "~/.config/llms/statusline.sh"
 update_interval_ms = 300
 
+[agent.ui.notifications]
+enabled = true
+method = "auto" # "auto" | "osc9" | "bel"
+
+[agent.ui.theme.surface]
+# Optional #RRGGBB overrides: ink, canvas, elevated, focus, hover, border
+
+[agent.ui.theme.text]
+# Optional #RRGGBB overrides: primary, strong, muted, dim
+
+[agent.ui.theme.accent]
+# Optional #RRGGBB overrides: primary, strong, lavender
+
+[agent.ui.theme.semantic]
+# Optional #RRGGBB overrides: success, warning, error, tool
+
+[agent.ui.theme.selection]
+# Optional #RRGGBB overrides: bg, fg, visual_fg
+
+[agent.ui.theme.diff]
+# Optional #RRGGBB overrides: added, removed, added_highlight, removed_highlight
+
+[agent.ui.theme.syntax]
+# Optional #RRGGBB or 0-255 index overrides:
+# keyword, string, comment, number, function, type, parameter, invalid
+
 [agent.auto_compact]
 enabled = true
-threshold = 98
+threshold = 94 # clamped max is 94 (previously 98 -> clamped to 94)
 
 # Background compaction (FEAT-529): prepare the summary at 80%, swap at threshold.
 [agent.auto_compact.background]
@@ -50,38 +202,71 @@ enabled = false
 keep_recent_turns = 6
 threshold = 80
 
-[agent.bash]
-default_timeout_ms = 60000
-# LLM-facing shell output budget in characters (FEAT-630). The model may ask
-# for more per call with `max_output_chars`, up to max_output_length.
-default_output_length = 10000
-max_output_length = 50000
+# Out-of-process JS plugins (FEAT-678 / FEAT-680)
+[agent.plugins]
+startup_timeout_sec = 10
+hook_timeout_sec = 30
+runtime = "moejs" # "auto" | "moejs" | "quickjs" | "node"
+runtime_path = "/Users/tizee/.local/bin/moejs-host"
 
-[agent.bash.sandbox]
-mode = "auto_allow"
-additional_allowed_write_paths = [
-  "/Users/tizee/.cargo/",
-  "~/.local",
-  "~/projects/gopath",
-  "~/.osay",
-  "~/.config",
-  "~/.yaw/",
-  "~/Library/Application Support/obsidian/",
-  "~/.cache",
-  "/Users/tizee/Library/Caches/go-build",
-  "/Users/tizee/Library/Caches",
-  "~/.cargo/",
-]
-additional_excluded_commands = ["java", "javac", "jar", "jshell", "jdb", "mvn", "./mvnw", "gradle", "./gradlew"]
+[agent.telemetry]
+# [agent.telemetry.collector]
+# endpoint = "https://..."
+# bearer_token_env = "ZHU_TELEMETRY_TOKEN"
+
+[agent.websearch]
+endpoint = "https://test.8421044.xyz:8443"
+key_file = "~/.config/sift/client.key"
+
+[agent.search]
+content_cache = true
+max_cache_bytes = 0 # 0 = auto, or >= 4096 bytes
+max_cache_files = 0 # 0 = auto
+
+[agent.goal]
+stall_limit = 3
+# token_budget = 500000 # Optional positive integer; omit for unbounded
+background_wait_minutes = 15
+
+[agent.session_title]
+enabled = true
 
 # FEAT-541/542: implicit session isolation
 [agent.worktree]
-seed = ["target/debug/deps", "target/debug/.fingerprint", "target/debug/build"]
+seed = [
+    "target/debug/deps",
+    "target/debug/.fingerprint",
+    "target/debug/build",
+]
 auto_land = true
+auto_gc = true
+
+[agent.worktree.seed_cache]
+enabled = true
+max_bytes = 17179869184 # 16 GiB
+max_unused_days = 7
 
 # Remote access (FEAT-548/590): the session host dials out to this blind relay
 # so a paired remote client can drive it. The relay token lives in
 # ~/.llms/remote/relay_token (never keys.json; `zhu remote token` rotates it).
-# Defaults: daemon = true, restore_sessions = true, idle_unload_minutes = 30.
+[agent.remote]
+daemon = true
+restore_sessions = true
+idle_unload_minutes = 30
+idle_hibernate_minutes = 5
+
 [agent.remote.relay]
 url = "https://zhu-relay.pobomp.workers.dev"
+# proxy = "http://127.0.0.1:7890" # Optional HTTP CONNECT proxy
+
+[plugin_configs]
+# Per-plugin runtime/options overrides:
+# [plugin_configs.prompt-cache-control]
+# runtime = "moejs"
+# runtime_path = "/Users/tizee/.local/bin/moejs-host"
+# [plugin_configs.prompt-cache-control.options]
+# ttl = "1h"
+
+[rpc]
+# ws_port = 8766  # Optional loopback WebSocket observer port (0 = OS-assigned)
+# acp_port = 8767 # Optional loopback WebSocket ACP port (0 = OS-assigned)
