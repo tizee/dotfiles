@@ -832,3 +832,39 @@ models:
   transport: auto
   cache_ttl: null
   temperature: null
+- model_id: agy-neon
+  model_name: antigravity/gemini-4-neon-high
+  api_base: http://127.0.0.1:8082/google/v1beta
+  api_key_name: ai-proxy
+  api_format: google
+  can_stream: true
+  max_tokens: null
+  extra_body: {}
+  headers: {}
+  aliases: []
+  context_window: 1048576
+  image: true
+  thinking_mode: enabled
+  effort: high
+  reserves_output_tokens: false
+  transport: auto
+  cache_ttl: null
+  temperature: null
+- model_id: agy-hydrogen
+  model_name: antigravity/gemini-4-hydrogen-high
+  api_base: http://127.0.0.1:8082/google/v1beta
+  api_key_name: ai-proxy
+  api_format: google
+  can_stream: true
+  max_tokens: null
+  extra_body: {}
+  headers: {}
+  aliases: []
+  context_window: 1048576
+  image: true
+  thinking_mode: enabled
+  effort: high
+  reserves_output_tokens: false
+  transport: auto
+  cache_ttl: null
+  temperature: null

@@ -8,7 +8,7 @@
 # called at short fixed intervals.
 #
 # Supports multiple providers: Claude (sonnet/opus), MiniMax, GLM, Kimi,
-# Codex, DeepSeek, OpenCode Go
+# Codex, DeepSeek, OpenCode Go, Google Antigravity
 #
 # Setup:
 #   1. Copy to ~/.config/llms/statusline.sh
@@ -57,6 +57,7 @@ model_id=$(echo "$input" | jq -r '.model.model_id // .model.display_name // ""')
 # Kimi: kimi models
 # Codex: codex, gpt, o1, o3 models
 # OpenCode Go: model IDs that start with opencode-
+# Antigravity: model names with an antigravity prefix, or agy-* model IDs
 determine_provider() {
     local model_id="$1"
     local model_name="$2"
@@ -65,6 +66,8 @@ determine_provider() {
 
     if [[ "$id_lower" == opencode-* ]]; then
         echo "opencode"
+    elif [[ "$model_lower" == antigravity/* ]] || [[ "$model_lower" == *"antigravity"* ]] || [[ "$id_lower" == agy-* ]]; then
+        echo "antigravity"
     elif [[ "$model_lower" == *"claude"* ]] || [[ "$model_lower" == *"sonnet"* ]] || [[ "$model_lower" == *"opus"* ]]; then
         echo "claude"
     elif [[ "$model_lower" == *"minimax"* ]]; then
@@ -206,16 +209,16 @@ get_day_of_week() {
 # Fetch quota info (debounced, non-blocking via stale-while-revalidate in python script)
 quota_info=""
 if [ -f "$QUOTA_SCRIPT" ]; then
-    quota_json=$(QUOTA_PROFILE="$QUOTA_PROFILE" python3 "$QUOTA_SCRIPT" -p "$provider" --json --debounce "$QUOTA_DEBOUNCE" 2>/dev/null)
+    quota_json=$(ANTIGRAVITY_MODEL="$model_name" QUOTA_PROFILE="$QUOTA_PROFILE" python3 "$QUOTA_SCRIPT" -p "$provider" --json --debounce "$QUOTA_DEBOUNCE" 2>/dev/null)
     # Client errors (curl/network failures) are transient -- force-retry once
     # Server errors (API error responses) are legitimate -- hide normally
     if [ -n "$quota_json" ] && echo "$quota_json" | jq -e 'select(.error_type == "client")' >/dev/null 2>&1; then
-        quota_json=$(QUOTA_PROFILE="$QUOTA_PROFILE" python3 "$QUOTA_SCRIPT" -p "$provider" --json --debounce "$QUOTA_DEBOUNCE" --force 2>/dev/null)
+        quota_json=$(ANTIGRAVITY_MODEL="$model_name" QUOTA_PROFILE="$QUOTA_PROFILE" python3 "$QUOTA_SCRIPT" -p "$provider" --json --debounce "$QUOTA_DEBOUNCE" --force 2>/dev/null)
     fi
     if [ -n "$quota_json" ]; then
         # Parse quota based on provider
-        if [ "$provider" = "claude" ]; then
-            # Claude: current (5-hour), weekly, weekly_sonnet
+        if [ "$provider" = "claude" ] || [ "$provider" = "antigravity" ]; then
+            # Claude and Antigravity: current (5-hour), weekly
             current_pct=$(echo "$quota_json" | jq -r '.sessions.current.used_percent // empty')
             if [ -n "$current_pct" ] && [ "$current_pct" != "null" ]; then
                 quota_pct=$(printf "%.0f" "$current_pct")
@@ -255,8 +258,8 @@ if [ -f "$QUOTA_SCRIPT" ]; then
                 fi
             fi
 
-            # Sonnet quota (if using sonnet model)
-            if [[ "$model_name" == *"sonnet"* ]] || [[ "$model_display" == *"sonnet"* ]] || [[ "$model_display" == *"Sonnet"* ]]; then
+            # Sonnet quota (Claude only; Antigravity has no weekly_sonnet row)
+            if [ "$provider" = "claude" ] && { [[ "$model_name" == *"sonnet"* ]] || [[ "$model_display" == *"sonnet"* ]] || [[ "$model_display" == *"Sonnet"* ]]; }; then
                 sonnet_pct=$(echo "$quota_json" | jq -r '.sessions.weekly_sonnet.used_percent // empty')
                 if [ -n "$sonnet_pct" ] && [ "$sonnet_pct" != "null" ]; then
                     sonnet_pct_int=$(printf "%.0f" "$sonnet_pct")
