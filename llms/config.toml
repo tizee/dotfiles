@@ -40,7 +40,7 @@ stream_rules = []
 allow = []
 deny = [
     "Read(./.env)",
-    "Read(./keys.json)",
+    "Read(./keys.toml)",
     "Bash(rm -rf /*)",
     "Bash(rm -rf ~*)",
     "Bash(git clean -*)",
@@ -250,7 +250,7 @@ max_unused_days = 7
 
 # Remote access (FEAT-548/590): the session host dials out to this blind relay
 # so a paired remote client can drive it. The relay token lives in
-# ~/.llms/remote/relay_token (never keys.json; `zhu remote token` rotates it).
+# ~/.llms/remote/relay_token (never keys.toml; `zhu remote token` rotates it).
 [agent.remote]
 daemon = true
 restore_sessions = true

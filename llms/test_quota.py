@@ -83,6 +83,28 @@ class FetchQuotaTests(unittest.TestCase):
         self.assertTrue(sessions["weekly"]["resets_in"])
 
 
+class OpenCodeKeysTests(unittest.TestCase):
+    """OpenCode Go reads its key from the TOML keys file."""
+
+    def test_reads_the_named_key_from_toml(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "keys.toml"
+            path.write_text('opencode = "test-key"\n')
+            provider = quota.OpenCodeQuotaProvider.from_keys_file(path)
+
+        self.assertEqual(provider.api_key, "test-key")
+
+    def test_names_the_file_when_the_key_is_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "keys.toml"
+            path.write_text('other = "value"\n')
+            with self.assertRaises(Exception) as raised:
+                quota.OpenCodeQuotaProvider.from_keys_file(path)
+
+        self.assertIn("opencode", str(raised.exception))
+        self.assertIn(str(path), str(raised.exception))
+
+
 class ResetListingTests(unittest.TestCase):
     """What a person reads to choose a slot."""
 

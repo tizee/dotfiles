@@ -35,6 +35,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import tomllib
 import urllib.error
 import urllib.request
 from urllib.parse import urlencode
@@ -1726,7 +1727,7 @@ class OpenCodeAPIError(Exception):
 class OpenCodeQuotaProvider(QuotaProvider):
     """OpenCode Go subscription quota provider.
 
-    Reads the Console API key named "opencode" from keys.json beside this
+    Reads the Console API key named "opencode" from keys.toml beside this
     script. Go usage has three windows: rolling (5-hour), weekly, and monthly.
     The key alone identifies the workspace, so no workspace ID header is needed.
     """
@@ -1743,13 +1744,14 @@ class OpenCodeQuotaProvider(QuotaProvider):
 
     @classmethod
     def from_keys_file(cls, keys_file: Optional[Path] = None) -> "OpenCodeQuotaProvider":
-        """Create a provider from the keys.json entry named "opencode"."""
+        """Create a provider from the keys.toml entry named "opencode"."""
         path = keys_file or Path(
-            os.environ.get(cls.KEYS_ENV, Path(__file__).resolve().with_name("keys.json"))
+            os.environ.get(cls.KEYS_ENV, Path(__file__).resolve().with_name("keys.toml"))
         )
         try:
-            keys = json.loads(path.read_text())
-        except (OSError, json.JSONDecodeError) as e:
+            with path.open("rb") as f:
+                keys = tomllib.load(f)
+        except (OSError, tomllib.TOMLDecodeError) as e:
             raise Exception(f"cannot read keys file {path}: {e}")
         key = keys.get(cls.KEY_NAME) if isinstance(keys, dict) else None
         if not isinstance(key, str) or not key.strip():
