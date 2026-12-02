@@ -417,15 +417,11 @@ class AiProxyQuotaProvider(QuotaProvider):
             with urllib.request.urlopen(request, timeout=20) as response:
                 data = json.load(response)
         except urllib.error.HTTPError as exc:
-            # ai-proxy already throttles upstream reads, so asking it again
-            # costs one localhost request. Mark its errors transient so the
-            # debounce cache never pins a short failure (a daemon mid-upgrade,
-            # a login not done yet) for a whole TTL.
             return QuotaInfo(
                 provider=self.name,
                 fetched_at=fetched_at,
                 error=f"HTTP {exc.code}: {ai_proxy_error_message(exc)}",
-                error_type="client",
+                error_type="server",
             )
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
             return QuotaInfo(
@@ -1970,6 +1966,12 @@ class ProviderRegistry:
         return provider_class(cookie_header)
 
     @classmethod
+    def served_by_ai_proxy(cls, name: str) -> bool:
+        """Whether the local ai-proxy daemon answers for this provider."""
+        provider_class = cls._providers.get(name)
+        return provider_class is not None and issubclass(provider_class, AiProxyQuotaProvider)
+
+    @classmethod
     def list_providers(cls) -> list[tuple[str, str]]:
         """List all registered providers"""
         return [(name, cls._providers[name].description) for name in cls._providers]
@@ -3070,11 +3072,17 @@ Claude Code, Codex, Antigravity (served by ai-proxy):
                 pass  # Keep the original error if the retry also fails
         return result
 
-    # Lock-based fetch deduplicates concurrent calls from several agents.
-    results = [
-        dm.fetch_or_cached(name, lambda name=name: fetch(name), force=args.force)
-        for name in providers_to_query
-    ]
+    def fetch_debounced(provider_name: str) -> QuotaInfo:
+        # ai-proxy throttles its upstream reads and answers repeats from
+        # memory, so a local cache saves no provider call and could only pin
+        # a stale answer (a daemon mid-upgrade, "no reading yet"). Ask it
+        # every time; lock-based caching deduplicates the other providers'
+        # calls across concurrent agents.
+        if ProviderRegistry.served_by_ai_proxy(provider_name):
+            return fetch(provider_name)
+        return dm.fetch_or_cached(provider_name, lambda: fetch(provider_name), force=args.force)
+
+    results = [fetch_debounced(name) for name in providers_to_query]
 
     # Recompute clock-derived fields that may come from a stale cache.
     for quota_info in results:
