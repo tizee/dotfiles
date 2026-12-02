@@ -417,11 +417,15 @@ class AiProxyQuotaProvider(QuotaProvider):
             with urllib.request.urlopen(request, timeout=20) as response:
                 data = json.load(response)
         except urllib.error.HTTPError as exc:
+            # ai-proxy already throttles upstream reads, so asking it again
+            # costs one localhost request. Mark its errors transient so the
+            # debounce cache never pins a short failure (a daemon mid-upgrade,
+            # a login not done yet) for a whole TTL.
             return QuotaInfo(
                 provider=self.name,
                 fetched_at=fetched_at,
                 error=f"HTTP {exc.code}: {ai_proxy_error_message(exc)}",
-                error_type="server",
+                error_type="client",
             )
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
             return QuotaInfo(
