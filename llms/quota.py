@@ -17,8 +17,8 @@ Usage:
     # Raw JSON output (for scripts)
     python3 quota.py --provider claude --json
 
-    # Specify Firefox profile
-    QUOTA_PROFILE="xxx.default" python3 quota.py --provider claude
+    # Specify Firefox profile (cookie-based providers)
+    QUOTA_PROFILE="xxx.default" python3 quota.py --provider minimax
 
     # List available providers
     python3 quota.py --list-providers
@@ -117,6 +117,9 @@ class SessionQuota:
     used: Optional[float] = None  # Optional: absolute usage
     currency: Optional[str] = None  # Optional: for paid quotas
     is_enabled: Optional[bool] = None  # Optional: feature flag
+    # Optional: ai-proxy projection to the reset (pace, projected_percent,
+    # exhausts_at, daily_percent, recent_daily_percent, elapsed_percent)
+    forecast: Optional[dict[str, Any]] = None
     extra: dict[str, Any] = field(default_factory=dict)  # Provider-specific data
 
     def to_dict(self) -> dict[str, Any]:
@@ -139,6 +142,8 @@ class SessionQuota:
             result["currency"] = self.currency
         if self.is_enabled is not None:
             result["is_enabled"] = self.is_enabled
+        if self.forecast:
+            result["forecast"] = self.forecast
         if self.extra:
             result["extra"] = self.extra
         return result
@@ -156,6 +161,7 @@ class SessionQuota:
             used=data.get("used"),
             currency=data.get("currency"),
             is_enabled=data.get("is_enabled"),
+            forecast=data.get("forecast"),
             extra=data.get("extra", {}),
         )
 
@@ -225,6 +231,8 @@ class QuotaInfo:
     reset_credits: list[ResetCredit] = field(default_factory=list)
     reset_credits_error: Optional[str] = None
     raw_response: Optional[dict[str, Any]] = None
+    # A degraded but usable answer (stale reading, failed refresh)
+    warning: Optional[str] = None
     error: Optional[str] = None
     # "client" = transient (curl/network failure, should retry)
     # "server" = API returned an error response (should cache normally)
@@ -249,6 +257,8 @@ class QuotaInfo:
             result["reset_credits_error"] = self.reset_credits_error
         if self.raw_response:
             result["raw_response"] = self.raw_response
+        if self.warning:
+            result["warning"] = self.warning
         if self.error:
             result["error"] = self.error
         if self.error_type:
@@ -285,6 +295,7 @@ class QuotaInfo:
             reset_credits=reset_credits,
             reset_credits_error=data.get("reset_credits_error"),
             raw_response=data.get("raw_response"),
+            warning=data.get("warning"),
             error=data.get("error"),
             error_type=data.get("error_type"),
             fetched_at=data.get("fetched_at"),
@@ -312,254 +323,122 @@ class QuotaProvider(ABC):
 
 
 # ============================================================================
-# Claude Provider Implementation
+# ai-proxy Providers (Claude Code, Codex, Antigravity)
 # ============================================================================
 
 
-class ClaudeQuotaProvider(QuotaProvider):
-    """Claude Code quota provider (OAuth token preferred, cookie fallback)"""
+def local_reset_fields(resets_at: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    """Return (local HH:MM, human-readable time left) for an ISO reset time."""
+    if not resets_at:
+        return None, None
+    try:
+        dt = datetime.fromisoformat(resets_at.replace("Z", "+00:00"))
+    except ValueError:
+        return None, None
+    local_dt = dt.astimezone(get_local_timezone())
+    total_seconds = int((dt - datetime.now(timezone.utc)).total_seconds())
+    return local_dt.strftime("%H:%M"), format_duration(total_seconds, local_dt)
 
-    name = "claude"
-    description = "Claude Code (claude.ai)"
-    BASE_URL = "https://claude.ai/api"
-    OAUTH_URL = "https://api.anthropic.com/api/oauth/usage"
 
-    def __init__(self, cookie_header: str, token_manager: Optional["TokenManager"] = None):
+def parse_ai_proxy_report(provider: str, data: dict[str, Any], fetched_at: str) -> QuotaInfo:
+    """Convert one ai-proxy quota report into a QuotaInfo."""
+    sessions = {}
+    for key, raw in (data.get("sessions") or {}).items():
+        resets_at = raw.get("resets_at")
+        resets_at_local, resets_in = local_reset_fields(resets_at)
+        extra = {}
+        if raw.get("window_seconds"):
+            extra["window_seconds"] = raw["window_seconds"]
+        sessions[key] = SessionQuota(
+            used_percent=raw.get("used_percent"),
+            remaining_percent=raw.get("remaining_percent"),
+            resets_at=resets_at,
+            resets_at_local=resets_at_local,
+            resets_in=resets_in,
+            forecast=raw.get("forecast"),
+            extra=extra,
+        )
+    return QuotaInfo(
+        provider=provider,
+        account=data.get("account"),
+        plan_type=data.get("plan_type"),
+        sessions=sessions,
+        reset_credit_count=data.get("reset_credit_count"),
+        warning=data.get("warning"),
+        fetched_at=data.get("observed_at") or fetched_at,
+    )
+
+
+def ai_proxy_error_message(exc: urllib.error.HTTPError) -> str:
+    """Read the error message of an ai-proxy error answer."""
+    try:
+        body = json.loads(exc.read() or b"{}")
+    except (ValueError, OSError):
+        return str(exc.reason)
+    error = body.get("error")
+    if isinstance(error, dict) and error.get("message"):
+        return error["message"]
+    if isinstance(error, str) and error:
+        return error
+    return str(exc.reason)
+
+
+class AiProxyQuotaProvider(QuotaProvider):
+    """Subscription quota served by the local ai-proxy daemon.
+
+    ai-proxy owns the sign-ins (`ai-proxy login ...`), records the Codex and
+    Claude Code windows from the headers of every model response, reads
+    Antigravity after model activity, throttles upstream usage reads, and
+    projects each window to its reset. This client never calls a provider.
+    """
+
+    DEFAULT_URL = "http://127.0.0.1:8082"
+    proxy_name = ""  # the provider's name in ai-proxy
+
+    def __init__(self, cookie_header: str = ""):
         super().__init__(cookie_header)
-        self.token_manager = token_manager
+
+    def _params(self) -> dict[str, str]:
+        return {}
+
+    def _url(self) -> str:
+        base = os.environ.get("AI_PROXY_URL", self.DEFAULT_URL).rstrip("/")
+        url = f"{base}/quota/{self.proxy_name}"
+        params = self._params()
+        return f"{url}?{urlencode(params)}" if params else url
 
     def get_api_endpoints(self) -> list[str]:
-        return [
-            f"{self.BASE_URL}/organizations",
-            f"{self.BASE_URL}/organizations/{{org_id}}/usage",
-        ]
-
-    def _curl_request(self, url: str, timeout: int = 30) -> dict:
-        """Send request using curl"""
-        cmd = [
-            "curl",
-            "-s",
-            "-L",
-            "--http1.1",
-            "-H", f"Cookie: {self.cookie_header}",
-            "-H", "Accept: application/json",
-            "-H", "Accept-Language: en-US,en;q=0.9",
-            "-H", "Referer: https://claude.ai/",
-            "-H", "Origin: https://claude.ai",
-            "-H", "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-            "--compressed",
-            "--max-time", str(timeout),
-            url,
-        ]
-
-        result = subprocess.run(cmd, capture_output=True, text=True)
-
-        if result.returncode != 0:
-            raise Exception(f"curl request failed: {result.stderr}")
-
-        text = result.stdout.strip()
-        if text.startswith(("<!DOCTYPE", "<!doctype", "<html", "<HTML")):
-            title_match = re.search(r"<title>(.*?)</title>", text, re.IGNORECASE)
-            title = title_match.group(1) if title_match else "Unknown"
-            if "Just a moment" in text or "challenge" in text.lower():
-                raise Exception(f"Cloudflare challenge: {title}")
-            elif "login" in text.lower() or "sign in" in text.lower():
-                raise Exception(f"Login required: {title}")
-            else:
-                raise Exception(f"API returned HTML: {title}")
-
-        return json.loads(text)
-
-    def _select_organization(self, orgs: list) -> dict:
-        """Select the appropriate organization"""
-        if not orgs:
-            raise Exception("No organizations found")
-
-        for org in orgs:
-            caps = [c.lower() for c in org.get("capabilities", [])]
-            if "chat" in caps:
-                return org
-
-        for org in orgs:
-            caps = [c.lower() for c in org.get("capabilities", [])]
-            if caps != ["api"]:
-                return org
-
-        return orgs[0]
-
-    def _parse_session_quota(self, data: dict) -> Optional[SessionQuota]:
-        """Parse session quota from Claude API response"""
-        if not data:
-            return None
-
-        utilization = data.get("utilization")
-        resets_at = data.get("resets_at")
-
-        quota = SessionQuota(
-            used_percent=utilization,
-            remaining_percent=100 - utilization if utilization is not None else None,
-            resets_at=resets_at,
-        )
-
-        if resets_at:
-            quota.resets_at_local, quota.resets_in = self._format_reset_time(resets_at)
-
-        return quota
-
-    def _format_reset_time(self, resets_at: str) -> tuple[Optional[str], Optional[str]]:
-        """Format reset time to local timezone and human-readable duration"""
-        try:
-            dt = datetime.fromisoformat(resets_at.replace("Z", "+00:00"))
-            local_tz = get_local_timezone()
-            local_dt = dt.astimezone(local_tz)
-
-            local_str = local_dt.strftime("%H:%M")
-
-            now = datetime.now(timezone.utc)
-            delta = dt - now
-            total_seconds = int(delta.total_seconds())
-            duration_str = format_duration(total_seconds, local_dt)
-
-            return local_str, duration_str
-        except Exception:
-            return None, None
-
-
-
-    def _parse_usage_data(self, usage_data: dict, quota_info: QuotaInfo) -> None:
-        """Parse usage response into quota_info sessions"""
-        if five_hour := usage_data.get("five_hour"):
-            if session := self._parse_session_quota(five_hour):
-                quota_info.sessions["current"] = session
-
-        if seven_day := usage_data.get("seven_day"):
-            if session := self._parse_session_quota(seven_day):
-                quota_info.sessions["weekly"] = session
-
-        if seven_day_opus := usage_data.get("seven_day_opus"):
-            if session := self._parse_session_quota(seven_day_opus):
-                quota_info.sessions["weekly_opus"] = session
-
-        if seven_day_sonnet := usage_data.get("seven_day_sonnet"):
-            if session := self._parse_session_quota(seven_day_sonnet):
-                quota_info.sessions["weekly_sonnet"] = session
-
-        if extra := usage_data.get("extra_usage"):
-            if extra.get("is_enabled"):
-                used = extra.get("used_credits")
-                limit = extra.get("monthly_limit")
-                currency = extra.get("currency", "USD")
-                utilization = extra.get("utilization")
-
-                quota_info.sessions["extra_credits"] = SessionQuota(
-                    used=used / 100.0 if used else None,
-                    limit=limit / 100.0 if limit else None,
-                    used_percent=utilization,
-                    remaining_percent=100 - utilization if utilization else None,
-                    currency=currency,
-                    is_enabled=True,
-                )
-
-    def _oauth_request(self, token: str) -> dict:
-        """Send OAuth-authenticated request to the Anthropic API."""
-        cmd = [
-            "curl", "-s", "-L", "--http1.1",
-            "-H", f"Authorization: Bearer {token}",
-            "-H", "anthropic-beta: oauth-2025-04-20",
-            "-H", "Accept: application/json",
-            "-H", "User-Agent: claude-cli",
-            "--compressed",
-            "--max-time", "10",
-            self.OAUTH_URL,
-        ]
-        result = subprocess.run(cmd, capture_output=True, text=True)
-        if result.returncode != 0:
-            raise Exception(f"OAuth curl failed: {result.stderr}")
-        text = result.stdout.strip()
-        if text.startswith(("<!DOCTYPE", "<!doctype", "<html", "<HTML")):
-            raise Exception("OAuth API returned HTML — token may be invalid")
-        return json.loads(text)
-
-    def _fetch_oauth(self) -> Optional[QuotaInfo]:
-        """Fetch Claude quota via OAuth Bearer token.
-
-        Returns QuotaInfo on success, or None if OAuth is not available.
-        Raises on transient errors (network, etc.) so caller can fall back.
-        """
-        if not self.token_manager or not self.token_manager.has_tokens("claude"):
-            return None
-
-        token = self.token_manager.get_valid_token("claude")
-        if not token:
-            return None
-
-        quota_info = QuotaInfo(
-            provider=self.name,
-            fetched_at=datetime.now(timezone.utc).isoformat(),
-        )
-
-        try:
-            data = self._oauth_request(token)
-        except Exception:
-            # 401 / auth error: force refresh and retry once
-            new_token = self.token_manager.force_refresh("claude")
-            if not new_token:
-                raise
-            data = self._oauth_request(new_token)
-
-        quota_info.raw_response = data
-
-        if error := data.get("error"):
-            error_msg = error.get("message") if isinstance(error, dict) else str(error)
-            quota_info.error = error_msg
-            quota_info.error_type = "server"
-            return quota_info
-
-        self._parse_usage_data(data, quota_info)
-        return quota_info
-
-    def _fetch_cookie(self) -> QuotaInfo:
-        """Fetch Claude quota via cookie-based web API (fallback)."""
-        quota_info = QuotaInfo(
-            provider=self.name,
-            fetched_at=datetime.now(timezone.utc).isoformat(),
-        )
-
-        try:
-            orgs_data = self._curl_request(f"{self.BASE_URL}/organizations")
-            orgs = orgs_data if isinstance(orgs_data, list) else [orgs_data]
-            org = self._select_organization(orgs)
-
-            usage_data = self._curl_request(
-                f"{self.BASE_URL}/organizations/{org['uuid']}/usage"
-            )
-
-            quota_info.raw_response = usage_data
-
-            if error := usage_data.get("error"):
-                error_msg = error.get("message") if isinstance(error, dict) else str(error)
-                quota_info.error = error_msg
-                quota_info.error_type = "server"
-                return quota_info
-
-            self._parse_usage_data(usage_data, quota_info)
-
-        except Exception as e:
-            quota_info.error = str(e)
-            quota_info.error_type = "client"
-
-        return quota_info
+        return [self._url()]
 
     def fetch_quota(self) -> QuotaInfo:
-        """Fetch Claude quota: try OAuth first, fall back to cookie-based auth."""
-        if self.token_manager and self.token_manager.has_tokens("claude"):
-            try:
-                result = self._fetch_oauth()
-                if result is not None:
-                    return result
-            except Exception:
-                pass  # Fall through to cookie-based auth
-        return self._fetch_cookie()
+        fetched_at = datetime.now(timezone.utc).isoformat()
+        try:
+            request = urllib.request.Request(self._url(), headers={"Accept": "application/json"})
+            with urllib.request.urlopen(request, timeout=20) as response:
+                data = json.load(response)
+        except urllib.error.HTTPError as exc:
+            return QuotaInfo(
+                provider=self.name,
+                fetched_at=fetched_at,
+                error=f"HTTP {exc.code}: {ai_proxy_error_message(exc)}",
+                error_type="server",
+            )
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            return QuotaInfo(
+                provider=self.name,
+                fetched_at=fetched_at,
+                error=f"ai-proxy unreachable ({self._url()}): {exc}",
+                error_type="client",
+            )
+        return parse_ai_proxy_report(self.name, data, fetched_at)
+
+
+class ClaudeQuotaProvider(AiProxyQuotaProvider):
+    """Claude Code subscription quota (needs `ai-proxy login --claude-code`)."""
+
+    name = "claude"
+    description = "Claude Code (local ai-proxy)"
+    proxy_name = "claude-code"
 
 
 # ============================================================================
@@ -862,50 +741,24 @@ class GLMQuotaProvider(QuotaProvider):
 
 
 # ============================================================================
-# Kimi Provider Implementation
+# Codex Provider Implementation
 # ============================================================================
 
 
-class CodexQuotaProvider(QuotaProvider):
-    """Display subscription quota; ai-proxy owns the Codex login."""
+class CodexQuotaProvider(AiProxyQuotaProvider):
+    """Codex subscription quota (needs `ai-proxy login codex`)."""
 
     name = "codex"
-    description = "Codex (ai-proxy CLI)"
-
-    def get_api_endpoints(self) -> list[str]:
-        return []
+    description = "Codex (local ai-proxy)"
+    proxy_name = "codex"
 
     @staticmethod
-    def _query(*args: str) -> dict:
+    def _ai_proxy_cli(*args: str) -> dict:
         result = subprocess.run(["ai-proxy", *args, "--json"], capture_output=True,
                                 text=True, timeout=30, check=False)
         if result.returncode:
             raise RuntimeError(result.stderr.strip() or f"ai-proxy exited {result.returncode}")
         return json.loads(result.stdout)
-
-    def _parse_reset_time(self, reset_at: int) -> tuple[Optional[str], Optional[str], Optional[str]]:
-        """Parse reset timestamp (Unix) and calculate local time and duration"""
-        if not reset_at:
-            return None, None, None
-
-        try:
-            dt = datetime.fromtimestamp(reset_at, tz=timezone.utc)
-            resets_at = dt.isoformat()
-
-            # Local time
-            local_tz = get_local_timezone()
-            local_dt = dt.astimezone(local_tz)
-            resets_at_local = local_dt.strftime("%H:%M")
-
-            # Time until reset
-            now = datetime.now(timezone.utc)
-            delta = dt - now
-            total_seconds = int(delta.total_seconds())
-            resets_in = format_duration(total_seconds, local_dt)
-
-            return resets_at, resets_at_local, resets_in
-        except Exception:
-            return None, None, None
 
     def _parse_iso_expiry(self, expires_at: Optional[str]) -> tuple[Optional[str], Optional[str]]:
         """Parse an ISO expiry timestamp into local time and duration."""
@@ -980,7 +833,7 @@ class CodexQuotaProvider(QuotaProvider):
         decides which credit to spend from this list, so a wrong or stale list
         would spend the wrong credit. Raises on any failure.
         """
-        data = self._query("redeem", "list")
+        data = self._ai_proxy_cli("redeem", "list")
         info = QuotaInfo(
             provider=self.name,
             fetched_at=datetime.now(timezone.utc).isoformat(),
@@ -989,80 +842,11 @@ class CodexQuotaProvider(QuotaProvider):
         self._apply_reset_credits(info, data)
         return info
 
-    def _do_fetch_api(self, quota_info: QuotaInfo) -> None:
-        """Core API fetching logic (extracted for retry on auth failure)."""
-        payload = self._query("quota", "codex")
-        data = payload["usage"]
-        quota_info.raw_response = data
 
-        # Parse Codex response structure
-        quota_info.plan_type = data.get("plan_type")
-        quota_info.account = data.get("email")
 
-        reset_summary = data.get("rate_limit_reset_credits", {})
-        if isinstance(reset_summary, dict):
-            count = self._parse_reset_credit_count(reset_summary.get("available_count"))
-            if count is not None:
-                quota_info.reset_credit_count = count
-
-        # Parse rate_limit (primary = session, secondary = weekly)
-        rate_limit = data.get("rate_limit", {})
-        if rate_limit:
-
-            # Primary window (session limit)
-            primary = rate_limit.get("primary_window", {})
-            if primary:
-                used_percent = primary.get("used_percent")
-                reset_at = primary.get("reset_at", 0)
-                resets_at, resets_at_local, resets_in = self._parse_reset_time(reset_at)
-
-                quota_info.sessions["current"] = SessionQuota(
-                    used_percent=used_percent,
-                    remaining_percent=100 - used_percent if used_percent is not None else None,
-                    resets_at=resets_at,
-                    resets_at_local=resets_at_local,
-                    resets_in=resets_in,
-                    extra={
-                        "limit_window_seconds": primary.get("limit_window_seconds"),
-                    },
-                )
-
-            # Secondary window (weekly)
-            secondary = rate_limit.get("secondary_window")
-            if secondary:
-                used_percent = secondary.get("used_percent")
-                reset_at = secondary.get("reset_at", 0)
-                resets_at, resets_at_local, resets_in = self._parse_reset_time(reset_at)
-
-                quota_info.sessions["weekly"] = SessionQuota(
-                    used_percent=used_percent,
-                    remaining_percent=100 - used_percent if used_percent is not None else None,
-                    resets_at=resets_at,
-                    resets_at_local=resets_at_local,
-                    resets_in=resets_in,
-                    extra={
-                        "limit_window_seconds": secondary.get("limit_window_seconds"),
-                    },
-                )
-
-        if "reset_credits" in payload:
-            self._apply_reset_credits(quota_info, payload["reset_credits"])
-        quota_info.reset_credits_error = payload.get("reset_credits_error")
-
-    def fetch_quota(self) -> QuotaInfo:
-        """Fetch Codex quota with auto token-refresh on auth failure."""
-        quota_info = QuotaInfo(
-            provider=self.name,
-            fetched_at=datetime.now(timezone.utc).isoformat(),
-        )
-
-        try:
-            self._do_fetch_api(quota_info)
-        except Exception as e:
-            quota_info.error = str(e)
-            quota_info.error_type = "client"
-
-        return quota_info
+# ============================================================================
+# Kimi Provider Implementation
+# ============================================================================
 
 
 class KimiQuotaProvider(QuotaProvider):
@@ -2131,58 +1915,20 @@ def refresh_peak_valley(quota_info: QuotaInfo) -> None:
 # ============================================================================
 
 
-class AntigravityQuotaProvider(QuotaProvider):
-    """Google Antigravity quota, served by the local ai-proxy daemon."""
+class AntigravityQuotaProvider(AiProxyQuotaProvider):
+    """Google Antigravity quota (needs `ai-proxy login antigravity`).
+
+    ANTIGRAVITY_MODEL picks the model whose quota is read when the account
+    cannot read the shared quota summary.
+    """
 
     name = "antigravity"
     description = "Google Antigravity (local ai-proxy)"
-    DEFAULT_URL = "http://127.0.0.1:8082/antigravity/quota"
+    proxy_name = "antigravity"
 
-    def __init__(self, cookie_header: str = ""):
-        super().__init__(cookie_header)
-
-    def _url(self) -> str:
-        base = os.environ.get("ANTIGRAVITY_QUOTA_URL", self.DEFAULT_URL)
+    def _params(self) -> dict[str, str]:
         model = os.environ.get("ANTIGRAVITY_MODEL", "").strip()
-        if not model:
-            return base
-        separator = "&" if "?" in base else "?"
-        return f"{base}{separator}{urlencode({'model': model})}"
-
-    def get_api_endpoints(self) -> list[str]:
-        return [self._url()]
-
-    def fetch_quota(self) -> QuotaInfo:
-        info = QuotaInfo(
-            provider=self.name,
-            fetched_at=datetime.now(timezone.utc).isoformat(),
-        )
-        try:
-            request = urllib.request.Request(
-                self._url(), headers={"Accept": "application/json"}
-            )
-            with urllib.request.urlopen(request, timeout=10) as response:
-                data = json.load(response)
-        except urllib.error.HTTPError as exc:
-            info.error = f"HTTP {exc.code}: {exc.reason}"
-            info.error_type = "server"
-            return info
-        except Exception as exc:
-            info.error = f"ai-proxy unreachable: {exc}"
-            info.error_type = "client"
-            return info
-
-        if data.get("error"):
-            error = data["error"]
-            info.error = error.get("message") if isinstance(error, dict) else str(error)
-            info.error_type = "server"
-            return info
-
-        parsed = QuotaInfo.from_dict(data)
-        parsed.provider = self.name
-        if not parsed.fetched_at:
-            parsed.fetched_at = info.fetched_at
-        return parsed
+        return {"model": model} if model else {}
 
 
 # ============================================================================
@@ -2202,32 +1948,22 @@ class ProviderRegistry:
         return provider_class
 
     # Providers that resolve their own credentials (no Firefox cookies)
-    TOKEN_BASED = {"codex", "deepseek", "opencode", "antigravity"}
+    TOKEN_BASED = {"claude", "codex", "deepseek", "opencode", "antigravity"}
 
     @classmethod
-    def get(cls, name: str, cookie_header: str,
-            token_manager: Optional["TokenManager"] = None) -> Optional[QuotaProvider]:
-        """Get a provider instance by name.
-
-        token_manager, if provided, enables OAuth token-based auth for
-        Claude with auto-refresh capability.
-        """
+    def get(cls, name: str, cookie_header: str) -> Optional[QuotaProvider]:
+        """Get a provider instance by name."""
         provider_class = cls._providers.get(name)
-        if provider_class:
-            if name == "codex":
-                return CodexQuotaProvider("")
-            if name == "opencode":
-                try:
-                    return OpenCodeQuotaProvider.from_keys_file()
-                except Exception:
-                    return None
-            if name == "antigravity":
-                return AntigravityQuotaProvider()
-            # Claude gets token_manager injected; it decides OAuth vs cookie
-            if name == "claude":
-                return provider_class(cookie_header, token_manager=token_manager)
-            return provider_class(cookie_header)
-        return None
+        if provider_class is None:
+            return None
+        if issubclass(provider_class, AiProxyQuotaProvider):
+            return provider_class()
+        if name == "opencode":
+            try:
+                return OpenCodeQuotaProvider.from_keys_file()
+            except Exception:
+                return None
+        return provider_class(cookie_header)
 
     @classmethod
     def list_providers(cls) -> list[tuple[str, str]]:
@@ -2265,7 +2001,6 @@ class CookieManager:
 
     # Only cache the essential cookie per provider (minimise exposure)
     ESSENTIAL_COOKIES: dict[str, list[str]] = {
-        "claude": ["sessionKey"],
         "minimax": ["HERTZ-SESSION"],
         "glm": ["bigmodel_token_production"],
         "kimi": ["kimi-auth"],
@@ -2421,7 +2156,6 @@ class CookieManager:
 
         # Provider-specific cookie requirements
         host_patterns = {
-            "claude": "claude.ai",
             "minimax": "minimaxi.com",
             "glm": "bigmodel.cn",
             "kimi": "kimi.com",
@@ -2458,8 +2192,6 @@ class CookieManager:
             # Provider-specific validation - just check if we have cookies
             if cookies:
                 # Check provider-specific essential cookies
-                if provider_name == "claude" and "sessionKey" not in cookies:
-                    continue
                 if provider_name == "minimax" and "HERTZ-SESSION" not in cookies:
                     continue
                 if provider_name == "glm" and "bigmodel_token_production" not in cookies:
@@ -2478,185 +2210,6 @@ class CookieManager:
                 return header, f"Firefox profile: {prof.name}"
 
         raise Exception(f"No valid credentials found for {provider_name}")
-
-
-# ============================================================================
-# Token Manager - OAuth Token Storage & Refresh
-# ============================================================================
-
-
-class TokenManager:
-    """Manages OAuth tokens for providers that support token-based auth.
-
-    Tokens are persisted to /tmp/quota_cache/tokens.json (0o600).
-    Supports automatic refresh via OAuth refresh_token grant for
-    the Claude provider.
-
-    Public OAuth client_ids (community-known, same as the iOS widget uses):
-      Claude:  9d1c250a-e61b-44d9-88ed-5944d1962f5e
-    """
-
-    TOKEN_FILE = Path("/tmp/quota_cache/tokens.json")
-
-    OAUTH_CONFIG = {
-        "claude": {
-            "refresh_url": "https://console.anthropic.com/v1/oauth/token",
-            "client_id": "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
-        },
-    }
-
-    def __init__(self, token_file: Optional[Path] = None):
-        self._token_file = token_file or self.TOKEN_FILE
-        self._tokens: dict[str, dict[str, Any]] = {}
-        self._loaded = False
-
-    def _ensure_loaded(self) -> None:
-        if self._loaded:
-            return
-        self._loaded = True
-        try:
-            if self._token_file.exists():
-                self._tokens = json.loads(self._token_file.read_text())
-        except (json.JSONDecodeError, IOError):
-            self._tokens = {}
-
-    def _save(self) -> None:
-        """Atomically write tokens with restricted permissions."""
-        self._token_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = self._token_file.with_suffix(".tmp")
-        try:
-            tmp_path.write_text(json.dumps(self._tokens, ensure_ascii=False))
-            os.chmod(str(tmp_path), 0o600)
-            os.rename(str(tmp_path), str(self._token_file))
-        except IOError:
-            try:
-                tmp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-
-    def has_tokens(self, provider: str) -> bool:
-        """Check if we have tokens for a provider."""
-        self._ensure_loaded()
-        tok = self._tokens.get(provider)
-        return bool(tok and tok.get("access_token"))
-
-    def get_valid_token(self, provider: str) -> Optional[str]:
-        """Get a valid access token, auto-refreshing if near expiry.
-
-        Refreshes proactively when within 60 seconds of expiry.
-        Returns None if no token is available.
-        """
-        self._ensure_loaded()
-        tok = self._tokens.get(provider)
-        if not tok or not tok.get("access_token"):
-            return None
-
-        expires_at = tok.get("expires_at", 0)
-        if expires_at and time.time() > expires_at - 60:
-            try:
-                self._refresh(provider)
-                tok = self._tokens.get(provider, {})
-            except Exception:
-                pass  # Return current token; caller handles 401 if expired
-
-        return tok.get("access_token")
-
-    def force_refresh(self, provider: str) -> Optional[str]:
-        """Force a token refresh. Returns new access_token or None."""
-        self._ensure_loaded()
-        tok = self._tokens.get(provider)
-        if not tok or not tok.get("refresh_token"):
-            return None
-        try:
-            self._refresh(provider)
-            return self._tokens.get(provider, {}).get("access_token")
-        except Exception:
-            return None
-
-    def _refresh(self, provider: str) -> None:
-        """Execute OAuth refresh_token grant for a provider."""
-        config = self.OAUTH_CONFIG.get(provider)
-        if not config:
-            raise Exception(f"No OAuth config for provider: {provider}")
-
-        tok = self._tokens.get(provider, {})
-        refresh_token = tok.get("refresh_token")
-        if not refresh_token:
-            raise Exception(f"No refresh_token for {provider}")
-
-        cmd = [
-            "curl", "-s", "-L", "--http1.1",
-            "-X", "POST",
-            "-H", "Content-Type: application/json",
-            "--max-time", "10",
-            "-d", json.dumps({
-                "grant_type": "refresh_token",
-                "refresh_token": refresh_token,
-                "client_id": config["client_id"],
-            }),
-            config["refresh_url"],
-        ]
-        result = subprocess.run(cmd, capture_output=True, text=True)
-        if result.returncode != 0:
-            raise Exception(f"Token refresh failed: {result.stderr}")
-
-        data = json.loads(result.stdout)
-        if not data.get("access_token"):
-            detail = result.stdout[:200]
-            raise Exception(f"Token refresh returned no access_token: {detail}")
-
-        new_token = {
-            "access_token": data["access_token"],
-            "refresh_token": data.get("refresh_token", refresh_token),
-            "expires_at": time.time() + data.get("expires_in", 3600),
-        }
-        self._tokens[provider] = new_token
-        self._save()
-
-    def import_tokens(self, data: dict[str, Any]) -> int:
-        """Import tokens from a dict.
-
-        Expected format: {"claude": {"accessToken": "...", "refreshToken": "...", ...}, ...}
-        Supports both camelCase (from JS widget) and snake_case keys.
-        Returns count of imported providers.
-        """
-        self._ensure_loaded()
-        count = 0
-        for provider, tok in data.items():
-            if provider not in self.OAUTH_CONFIG or not isinstance(tok, dict):
-                continue
-            access_token = tok.get("access_token") or tok.get("accessToken")
-            refresh_token = tok.get("refresh_token") or tok.get("refreshToken")
-            if not access_token:
-                continue
-
-            expires_at = tok.get("expires_at") or tok.get("expiresAt")
-            if isinstance(expires_at, (int, float)) and expires_at < 10000000000:
-                # Looks like seconds since epoch; ensure it's not in ms
-                pass
-            elif isinstance(expires_at, (int, float)):
-                expires_at = expires_at  # already correct
-
-            imported = {
-                "access_token": access_token,
-                "refresh_token": refresh_token or "",
-                "expires_at": expires_at or (time.time() + 3600),
-            }
-            self._tokens[provider] = imported
-            count += 1
-
-        if count > 0:
-            self._save()
-        return count
-
-    def clear(self, provider: Optional[str] = None) -> None:
-        """Clear tokens for a provider, or all if provider is None."""
-        self._ensure_loaded()
-        if provider:
-            self._tokens.pop(provider, None)
-        else:
-            self._tokens.clear()
-        self._save()
 
 
 # ============================================================================
@@ -2801,6 +2354,51 @@ def format_expiry_date(expires_at: Optional[str], expires_at_local: Optional[str
         return expires_at
 
 
+def _parse_iso(value: Optional[str]) -> Optional[datetime]:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def format_forecast(session: SessionQuota, no_color: bool = False) -> list[str]:
+    """Format ai-proxy's projection of a window to its reset."""
+    forecast = session.forecast
+    if not forecast:
+        return []
+    plain = no_color or os.environ.get("NO_COLOR") or not sys.stdout.isatty()
+    red, reset = ("", "") if plain else ("\033[31m", "\033[0m")
+
+    pace = forecast.get("pace")
+    if pace == "early":
+        line = "Forecast: too early in the window to project"
+    elif pace == "exhausted":
+        line = f"Forecast: {red}spent until the reset{reset}"
+    elif pace == "exhausts":
+        runs_out = _parse_iso(forecast.get("exhausts_at"))
+        resets = _parse_iso(session.resets_at)
+        when = runs_out.astimezone(get_local_timezone()).strftime("%a %H:%M") if runs_out else "before the reset"
+        ahead = ""
+        if runs_out and resets:
+            ahead = f" ({format_duration(int((resets - runs_out).total_seconds()))} before the reset)"
+        line = f"Forecast: {red}runs out {when}{reset}{ahead}"
+    else:
+        projected = forecast.get("projected_percent")
+        line = f"Forecast: on pace for {projected:.0f}% at the reset" if projected is not None else ""
+
+    lines = [f"   {line}"] if line else []
+    daily = forecast.get("daily_percent")
+    if daily is not None:
+        rate = f"   Averaging: {daily:.1f}%/day"
+        recent = forecast.get("recent_daily_percent")
+        if recent is not None:
+            rate += f" (last 24h {recent:.1f}%/day)"
+        lines.append(rate)
+    return lines
+
+
 def format_reset_credits(quota_info: QuotaInfo) -> list[str]:
     """Format provider-level reset credits for terminal display."""
     has_reset_data = (
@@ -2855,6 +2453,9 @@ def format_rich(quota_info: QuotaInfo, no_color: bool = False) -> str:
         raw_error = quota_info.raw_response.get("error")
         if raw_error:
             error_msg = raw_error.get("message") if isinstance(raw_error, dict) else str(raw_error)
+
+    if quota_info.warning:
+        lines.append(f"\n  Note: {quota_info.warning}")
 
     if error_msg:
         lines.append(f"\n  Error: {error_msg}")
@@ -2917,6 +2518,7 @@ def format_rich(quota_info: QuotaInfo, no_color: bool = False) -> str:
         reset_str = format_reset_date(session.resets_at, session.resets_at_local, session.resets_in)
         if reset_str:
             lines.append(f"   {reset_str}")
+        lines.extend(format_forecast(session, no_color))
 
         # Show MCP usage details for mcp_monthly session
         if session_key == "mcp_monthly" and session.extra and "usage_details" in session.extra:
@@ -3259,8 +2861,8 @@ Examples:
     # JSON output for scripts
     python3 quota.py -p claude --json
 
-    # Use specific Firefox profile
-    QUOTA_PROFILE="xxx.default" python3 quota.py -p claude
+    # Use specific Firefox profile (cookie-based providers)
+    QUOTA_PROFILE="xxx.default" python3 quota.py -p minimax
 
     # Debounce mode (for status bars)
     python3 quota.py -p claude --debounce 60
@@ -3269,6 +2871,8 @@ Environment Variables:
     QUOTA_PROFILE     Firefox profile name to use for cookies
     QUOTA_TIMEZONE    IANA timezone name (e.g. "America/Vancouver")
     MINIMAX_API_KEY   MiniMax API key (if not using cookies)
+    AI_PROXY_URL      ai-proxy daemon base URL (default http://127.0.0.1:8082)
+    ANTIGRAVITY_MODEL Model whose quota Antigravity falls back to
     NO_COLOR          Disable colored output
 
 Codex Rate-Limit Resets:
@@ -3285,10 +2889,12 @@ Codex Rate-Limit Resets:
     --redeem asks before spending. It cannot be undone, and only an outcome
     of "reset" spent a credit; the others leave the account alone.
 
-OAuth Token Auth (Claude only; for Codex use ai-proxy login codex):
-    Use --import-tokens to import OAuth tokens for refresh-based auth.
-    Token file format: {"claude": {"access_token": "...", "refresh_token": "..."}, ...}
-    Tokens are persisted to /tmp/quota_cache/tokens.json (0o600).
+Claude Code, Codex, Antigravity (served by ai-proxy):
+    These read GET /quota/<provider> from the local ai-proxy daemon, which
+    holds the sign-ins (`ai-proxy login ...`), records each window from the
+    model responses it proxies, and projects whether a window runs out
+    before it resets. Set AI_PROXY_URL when the daemon is not on
+    http://127.0.0.1:8082. `ai-proxy quota` shows the same data.
         """,
     )
 
@@ -3342,11 +2948,6 @@ OAuth Token Auth (Claude only; for Codex use ai-proxy login codex):
         help="Clear debounce cache and exit"
     )
     parser.add_argument(
-        "--import-tokens",
-        metavar="FILE",
-        help="Import OAuth tokens from JSON file (for Claude/Codex token-based auth)"
-    )
-    parser.add_argument(
         "--list-resets",
         action="store_true",
         help="List the Codex account's rate-limit resets and exit (needs -p codex and a Codex sign-in)"
@@ -3379,20 +2980,6 @@ OAuth Token Auth (Claude only; for Codex use ai-proxy login codex):
     # Handle --no-color
     if args.no_color:
         os.environ["NO_COLOR"] = "1"
-
-    # Initialize token manager (for OAuth-based auth)
-    token_manager = TokenManager()
-
-    # Handle --import-tokens
-    if args.import_tokens:
-        try:
-            data = json.loads(Path(args.import_tokens).read_text())
-            count = token_manager.import_tokens(data)
-            print(f"Imported tokens for {count} provider(s)", file=sys.stderr)
-            return 0
-        except (json.JSONDecodeError, IOError) as e:
-            print(f"Failed to import tokens: {e}", file=sys.stderr)
-            return 1
 
     # Handle Codex rate-limit resets (read and spend). These act on the account
     # itself, so they never share the provider query path below.
@@ -3434,130 +3021,56 @@ OAuth Token Auth (Claude only; for Codex use ai-proxy login codex):
         parser.print_help()
         return 1
 
-    cookie_manager = CookieManager(profile=args.profile)
-
     # Pre-load cookies for cookie-based providers (skip token-based ones)
-    TOKEN_BASED_PROVIDERS = ProviderRegistry.TOKEN_BASED
-    TOKEN_CAPABLE = {"claude"}  # Providers that support OAuth tokens + cookie fallback
-    cookies_cache: dict[str, tuple[str, str]] = {}
-    try:
-        for provider_name in providers_to_query:
-            if provider_name in TOKEN_BASED_PROVIDERS:
-                cookies_cache[provider_name] = (None, "token-based")
-                continue
-            try:
-                cookie_header, source = cookie_manager.get_cookies_for_provider(provider_name)
-                cookies_cache[provider_name] = (cookie_header, source)
-            except Exception as e:
-                cookies_cache[provider_name] = (None, str(e))
-    except Exception:
-        pass  # Will be handled per-provider below
+    cookies_cache: dict[str, tuple[Optional[str], str]] = {}
+    for provider_name in providers_to_query:
+        if provider_name in ProviderRegistry.TOKEN_BASED:
+            continue
+        try:
+            cookies_cache[provider_name] = cookie_manager.get_cookies_for_provider(provider_name)
+        except Exception as e:
+            cookies_cache[provider_name] = (None, str(e))
 
-    # Print credentials info once (exclude token-based providers)
-    sources = [src for _, src in cookies_cache.values() if src and not src.startswith("Error") and src != "token-based"]
-    if not sources and token_manager.has_tokens("claude"):
-        sources = ["OAuth token"]
+    # Print credentials info once (cookie-based providers only)
+    sources = [src for header, src in cookies_cache.values() if header]
     if sources and not args.json:
         print(f"Credentials: {sources[0]}", file=sys.stderr)
 
-    results: list[QuotaInfo] = []
-
-    for provider_name in providers_to_query:
-        if dm:
-            # Debounce mode: use lock-based fetch_or_cached to deduplicate
-            # concurrent API calls from multiple agents
-            def make_fetcher(pname: str) -> Callable[[], QuotaInfo]:
-                def _fetch() -> QuotaInfo:
-                    if pname in TOKEN_BASED_PROVIDERS:
-                        try:
-                            provider = ProviderRegistry.get(
-                                pname, "", token_manager=token_manager
-                            )
-                            if not provider:
-                                return QuotaInfo(provider=pname, error="Failed to resolve credentials")
-                            return provider.fetch_quota()
-                        except Exception as e:
-                            return QuotaInfo(provider=pname, error=str(e))
-                    cookie_header, _ = cookies_cache.get(pname, (None, ""))
-                    if not cookie_header:
-                        if pname in TOKEN_CAPABLE and token_manager.has_tokens(pname):
-                            cookie_header = ""  # OAuth will be tried by the provider
-                        else:
-                            return QuotaInfo(provider=pname, error="No credentials found")
-                    provider = ProviderRegistry.get(
-                        pname, cookie_header, token_manager=token_manager
-                    )
-                    if not provider:
-                        return QuotaInfo(provider=pname, error="Unknown provider")
-                    result = provider.fetch_quota()
-                    # Auto-retry once on cookie/auth errors with fresh cookies
-                    if result.error and is_cookie_error(result.error):
-                        clear_provider_cookie_cache(pname, dm.cache_dir)
-                        try:
-                            cookie_header, _ = cookie_manager.get_cookies_for_provider(pname)
-                            cookies_cache[pname] = (cookie_header, _)
-                            provider = ProviderRegistry.get(
-                                pname, cookie_header, token_manager=token_manager
-                            )
-                            if provider:
-                                result = provider.fetch_quota()
-                        except Exception:
-                            pass
-                    return result
-                return _fetch
-
-            quota_info = dm.fetch_or_cached(
-                provider_name, make_fetcher(provider_name), force=args.force
-            )
-            results.append(quota_info)
-        else:
-            # No debounce: fetch directly with auto-retry on cookie errors
-            if provider_name in TOKEN_BASED_PROVIDERS:
-                try:
-                    provider = ProviderRegistry.get(
-                        provider_name, "", token_manager=token_manager
-                    )
-                    if not provider:
-                        results.append(QuotaInfo(provider=provider_name, error="Failed to resolve credentials"))
-                    else:
-                        results.append(provider.fetch_quota())
-                except Exception as e:
-                    results.append(QuotaInfo(provider=provider_name, error=str(e)))
-                continue
-
-            cookie_header, source = cookies_cache.get(provider_name, (None, ""))
-            if not cookie_header:
-                if provider_name in TOKEN_CAPABLE and token_manager.has_tokens(provider_name):
-                    cookie_header = ""
-                else:
-                    results.append(QuotaInfo(provider=provider_name, error=source or "No credentials found"))
-                    continue
-
-            provider = ProviderRegistry.get(
-                provider_name, cookie_header, token_manager=token_manager
-            )
+    def fetch(provider_name: str) -> QuotaInfo:
+        """Fetch one provider, retrying once with fresh cookies on a cookie error."""
+        if provider_name in ProviderRegistry.TOKEN_BASED:
+            provider = ProviderRegistry.get(provider_name, "")
             if not provider:
-                results.append(QuotaInfo(provider=provider_name, error="Unknown provider"))
-                continue
+                return QuotaInfo(provider=provider_name, error="Failed to resolve credentials")
+            try:
+                return provider.fetch_quota()
+            except Exception as e:
+                return QuotaInfo(provider=provider_name, error=str(e))
 
-            quota_info = provider.fetch_quota()
+        cookie_header, source = cookies_cache.get(provider_name, (None, ""))
+        if not cookie_header:
+            return QuotaInfo(provider=provider_name, error=source or "No credentials found")
+        provider = ProviderRegistry.get(provider_name, cookie_header)
+        if not provider:
+            return QuotaInfo(provider=provider_name, error="Unknown provider")
+        result = provider.fetch_quota()
+        if result.error and is_cookie_error(result.error):
+            # Cached cookies may be stale: re-extract from Firefox once.
+            clear_provider_cookie_cache(provider_name, dm.cache_dir)
+            try:
+                cookies_cache[provider_name] = cookie_manager.get_cookies_for_provider(provider_name)
+                provider = ProviderRegistry.get(provider_name, cookies_cache[provider_name][0])
+                if provider:
+                    result = provider.fetch_quota()
+            except Exception:
+                pass  # Keep the original error if the retry also fails
+        return result
 
-            # Auto-retry once if cookie error (cached cookies may be stale)
-            if quota_info.error and is_cookie_error(quota_info.error):
-                # Clear stale cookie cache and re-extract from Firefox
-                clear_provider_cookie_cache(provider_name, dm.cache_dir)
-                try:
-                    cookie_header, source = cookie_manager.get_cookies_for_provider(provider_name)
-                    cookies_cache[provider_name] = (cookie_header, source)
-                    provider = ProviderRegistry.get(
-                        provider_name, cookie_header, token_manager=token_manager
-                    )
-                    if provider:
-                        quota_info = provider.fetch_quota()
-                except Exception:
-                    pass  # Keep original error if retry also fails
-
-            results.append(quota_info)
+    # Lock-based fetch deduplicates concurrent calls from several agents.
+    results = [
+        dm.fetch_or_cached(name, lambda name=name: fetch(name), force=args.force)
+        for name in providers_to_query
+    ]
 
     # Recompute clock-derived fields that may come from a stale cache.
     for quota_info in results:
