@@ -810,13 +810,18 @@ esac
 sandbox_info="${GRAY}sandbox:${NC}${sbx_color}${sandbox_mode}${NC}"
 
 # Session identity (FEAT-259) -- show a git-hash-style short prefix
+# A hosted ephemeral session still has a routable id: read the explicit
+# `.session.ephemeral` fact, never infer it from an empty id.
 session_id=$(echo "$input" | jq -r '.session.id // ""')
 session_alias=$(echo "$input" | jq -r '.session.alias // ""')
+session_ephemeral=$(echo "$input" | jq -r '.session.ephemeral // false')
 session_short="${session_id:0:8}"
 
 session_info=""
-if [ -z "$session_id" ]; then
+if [ "$session_ephemeral" = "true" ]; then
     session_info="${YELLOW}ephemeral${NC}"
+elif [ -z "$session_id" ]; then
+    session_info="${GRAY}connecting${NC}"
 else
     if [ -n "$session_alias" ]; then
         session_info="${CYAN}${session_alias}${NC} ${GRAY}${session_short}${NC}"
