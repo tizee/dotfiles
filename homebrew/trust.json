@@ -6,6 +6,7 @@
     "tizee/personal"
   ],
   "trustedformulae": [
+    "oven-sh/bun/bun",
     "tizee/personal/tmux"
   ]
 }

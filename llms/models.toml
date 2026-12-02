@@ -1,0 +1,812 @@
+[[models]]
+model_id = "gptws"
+model_name = "gpt-5.5"
+api_base = "wss://api.openai.com/v1"
+api_key_name = "oai-api"
+api_format = "openai_responses_websocket"
+can_stream = true
+aliases = []
+context_window = 272000
+image = true
+thinking_mode = "enabled"
+effort = "max"
+reserves_output_tokens = false
+transport = "auto"
+
+[models.extra_body]
+prompt_cache_retention = "24h"
+
+[[models]]
+model_id = "mimo"
+model_name = "mimo-v2-pro"
+api_base = "https://api.xiaomimimo.com/anthropic"
+api_key_name = "xiaomi"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 256000
+image = true
+thinking_mode = "enabled"
+effort = "high"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "gpt"
+model_name = "gpt-5.6-sol"
+api_base = "wss://api.openai.com/v1"
+api_key_name = "oai-api"
+api_format = "openai_responses_websocket"
+can_stream = true
+max_tokens = 128000
+aliases = []
+context_window = 272000
+image = true
+thinking_mode = "enabled"
+effort = "medium"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "gptmini"
+model_name = "gpt-5.4-mini"
+api_base = "https://api.openai.com/v1"
+api_key_name = "oai-api"
+api_format = "openai_responses_websocket"
+can_stream = true
+aliases = []
+context_window = 272000
+image = true
+thinking_mode = "enabled"
+effort = "high"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "gpt-fast"
+model_name = "gpt-5.4-nano"
+api_base = "https://api.openai.com/v1"
+api_key_name = "oai-api"
+api_format = "openai_responses"
+can_stream = true
+aliases = []
+context_window = 272000
+image = true
+thinking_mode = "disabled"
+effort = "medium"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "qwen"
+model_name = "qwen/qwen3.6-plus-preview:free"
+api_base = "https://openrouter.ai/api/v1"
+api_key_name = "openrouter"
+api_format = "openai"
+can_stream = true
+aliases = []
+context_window = 400000
+image = true
+thinking_mode = "enabled"
+effort = "high"
+reserves_output_tokens = false
+transport = "auto"
+
+[models.headers]
+X-Title = "LLMs Agent"
+
+[[models]]
+model_id = "orcodex"
+model_name = "openai/gpt-5.5"
+api_base = "https://openrouter.ai/api/v1"
+api_key_name = "openrouter"
+api_format = "openai"
+can_stream = true
+aliases = []
+context_window = 400000
+image = true
+thinking_mode = "enabled"
+effort = "high"
+reserves_output_tokens = false
+transport = "auto"
+
+[models.headers]
+X-Title = "LLMs Agent"
+
+[[models]]
+model_id = "codex"
+model_name = "codex/gpt-5.5"
+api_base = "http://127.0.0.1:8082/openai/"
+api_key_name = "ai-proxy"
+api_format = "openai_responses"
+can_stream = true
+aliases = []
+context_window = 200000
+image = true
+effort = "high"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "ds-flash"
+model_name = "deepseek-flash"
+api_base = "https://api.deepseek.com/anthropic"
+api_key_name = "deepseek"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "enabled"
+effort = "max"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "ds-flash-nothink"
+model_name = "deepseek-flash"
+api_base = "https://api.deepseek.com/anthropic"
+api_key_name = "deepseek"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "disabled"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "ds"
+model_name = "deepseek-pro"
+api_base = "https://api.deepseek.com/anthropic"
+api_key_name = "deepseek"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 1000000
+image = false
+thinking_mode = "enabled"
+effort = "max"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "opus47"
+model_name = "claude-code/claude-opus-4-7"
+api_base = "http://127.0.0.1:8082/anthropic/"
+api_key_name = "ai-proxy"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "adaptive"
+reserves_output_tokens = false
+transport = "auto"
+cache_ttl = "1h"
+
+[[models]]
+model_id = "opus48"
+model_name = "claude-code/claude-opus-4-8"
+api_base = "http://127.0.0.1:8082/anthropic/"
+api_key_name = "ai-proxy"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "adaptive"
+reserves_output_tokens = false
+transport = "auto"
+cache_ttl = "1h"
+
+[[models]]
+model_id = "opus"
+model_name = "claude-code/claude-opus-5-5"
+api_base = "http://127.0.0.1:8082/anthropic/"
+api_key_name = "ai-proxy"
+api_format = "anthropic"
+can_stream = true
+max_tokens = 128000
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "adaptive"
+effort = "medium"
+reserves_output_tokens = false
+transport = "auto"
+cache_ttl = "1h"
+
+[[models]]
+model_id = "fable"
+model_name = "claude-code/claude-fable-5-2"
+api_base = "http://127.0.0.1:8082/anthropic/"
+api_key_name = "ai-proxy"
+api_format = "anthropic"
+can_stream = true
+max_tokens = 128000
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "adaptive"
+effort = "medium"
+reserves_output_tokens = false
+transport = "auto"
+cache_ttl = "1h"
+
+[[models]]
+model_id = "fable51"
+model_name = "claude-code/claude-fable-5-1"
+api_base = "http://127.0.0.1:8082/anthropic/"
+api_key_name = "ai-proxy"
+api_format = "anthropic"
+can_stream = true
+max_tokens = 128000
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "adaptive"
+effort = "medium"
+reserves_output_tokens = false
+transport = "auto"
+cache_ttl = "1h"
+
+[[models]]
+model_id = "fable5"
+model_name = "claude-code/claude-fable-5"
+api_base = "http://127.0.0.1:8082/anthropic/"
+api_key_name = "ai-proxy"
+api_format = "anthropic"
+can_stream = true
+max_tokens = 128000
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "adaptive"
+effort = "medium"
+reserves_output_tokens = false
+transport = "auto"
+cache_ttl = "1h"
+
+[[models]]
+model_id = "sonnet"
+model_name = "claude-code/claude-sonnet-5-5"
+api_base = "http://127.0.0.1:8082/anthropic/"
+api_key_name = "ai-proxy"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "adaptive"
+effort = "medium"
+reserves_output_tokens = false
+transport = "auto"
+cache_ttl = "1h"
+
+[[models]]
+model_id = "haiku"
+model_name = "claude-code/claude-haiku-5-5"
+api_base = "http://127.0.0.1:8082/anthropic/"
+api_key_name = "ai-proxy"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 200000
+image = true
+reserves_output_tokens = false
+transport = "auto"
+cache_ttl = "1h"
+
+[[models]]
+model_id = "kimi-code"
+model_name = "kimi-for-coding"
+api_base = "https://api.kimi.com/coding/"
+api_key_name = "kimi-for-coding"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 262144
+image = true
+thinking_mode = "enabled"
+effort = "high"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "kimi-fast"
+model_name = "kimi-for-coding-highspeed"
+api_base = "https://api.kimi.com/coding/"
+api_key_name = "kimi-for-coding"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 262144
+image = true
+thinking_mode = "enabled"
+effort = "high"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "kimi"
+model_name = "k3"
+api_base = "https://api.kimi.com/coding/"
+api_key_name = "kimi-for-coding"
+api_format = "anthropic"
+can_stream = true
+max_tokens = 128000
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "enabled"
+effort = "high"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "minimax"
+model_name = "MiniMax-M2.7-highspeed"
+api_base = "https://api.minimaxi.com/anthropic"
+api_key_name = "minimax"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 204800
+image = false
+thinking_mode = "enabled"
+effort = "high"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "minimax-nothinking"
+model_name = "MiniMax-M2.7-highspeed"
+api_base = "https://api.minimaxi.com/anthropic"
+api_key_name = "minimax"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 204800
+image = false
+thinking_mode = "disabled"
+effort = "low"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "glmc"
+model_name = "glm-5.3"
+api_base = "https://open.bigmodel.cn/api/anthropic"
+api_key_name = "glm"
+api_format = "anthropic"
+can_stream = true
+max_tokens = 128000
+aliases = []
+context_window = 1000000
+image = false
+thinking_mode = "enabled"
+effort = "max"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "glm"
+model_name = "zai-org/GLM-5.2"
+api_base = "https://api.siliconflow.cn/"
+api_key_name = "siliconflow"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 1000000
+image = false
+thinking_mode = "enabled"
+effort = "max"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "glmo"
+model_name = "glm-5.2"
+api_base = "https://open.bigmodel.cn/api/paas/v4"
+api_key_name = "glm"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 400000
+image = false
+thinking_mode = "enabled"
+effort = "max"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "doubao"
+model_name = "doubao-seed-2-1-pro-260628"
+api_base = "https://ark.cn-beijing.volces.com/api/compatible"
+api_key_name = "doubao"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 256000
+image = true
+thinking_mode = "enabled"
+effort = "high"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "test"
+model_name = "test"
+api_base = "test"
+api_key_name = "test"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "adaptive"
+effort = "high"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "opus-any"
+model_name = "claude-opus-4-7"
+api_base = "https://anyrouter.top"
+api_key_name = "anyrouter"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "adaptive"
+effort = "medium"
+reserves_output_tokens = false
+transport = "auto"
+cache_ttl = "1h"
+
+[models.headers]
+anthropic-beta = "context-1m-2025-08-07"
+
+[[models]]
+model_id = "fable-ab"
+model_name = "anthropic/claude-fable-5"
+api_base = "https://aiberm.com"
+api_key_name = "aiberm"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "adaptive"
+effort = "medium"
+reserves_output_tokens = false
+transport = "auto"
+cache_ttl = "1h"
+
+[[models]]
+model_id = "fable-or"
+model_name = "anthropic/claude-fable-5"
+api_base = "https://openrouter.ai/api/v1/messages"
+api_key_name = "openrouter"
+api_format = "anthropic"
+can_stream = true
+max_tokens = 128000
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "adaptive"
+effort = "high"
+reserves_output_tokens = false
+transport = "auto"
+cache_ttl = "1h"
+
+[models.extra_body]
+provider = { allow_fallbacks = false, only = ["google-vertex/global"] }
+
+[models.headers]
+X-OpenRouter-Categories = "cli-agent"
+X-OpenRouter-Title = "ZHU Agent"
+HTTP-Referer = "https://github.com/tizee/zhu"
+
+[[models]]
+model_id = "grok"
+model_name = "x-ai/grok-4.5"
+api_base = "https://openrouter.ai/api/v1/messages"
+api_key_name = "openrouter"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 512000
+image = true
+thinking_mode = "adaptive"
+effort = "high"
+reserves_output_tokens = false
+transport = "auto"
+
+[models.headers]
+X-OpenRouter-Categories = "cli-agent"
+X-OpenRouter-Title = "ZHU Agent"
+HTTP-Referer = "https://github.com/tizee/zhu"
+
+[[models]]
+model_id = "terra"
+model_name = "openai/gpt-5.6-terra"
+api_base = "https://openrouter.ai/api/v1/responses"
+api_key_name = "openrouter"
+api_format = "openai_responses"
+can_stream = true
+aliases = []
+context_window = 256000
+image = true
+thinking_mode = "enabled"
+effort = "max"
+reserves_output_tokens = false
+transport = "auto"
+
+[models.extra_body]
+provider = { allow_fallbacks = false, only = ["openai"] }
+
+[models.headers]
+X-OpenRouter-Categories = "cli-agent"
+HTTP-Referer = "https://github.com/tizee/zhu"
+X-OpenRouter-Title = "ZHU Agent"
+
+[[models]]
+model_id = "codex-terra"
+model_name = "codex/gpt-5.6-terra"
+api_base = "http://127.0.0.1:8082/openai/"
+api_key_name = "ai-proxy"
+api_format = "openai_responses_websocket"
+can_stream = true
+aliases = []
+context_window = 372000
+image = true
+thinking_mode = "enabled"
+effort = "xhigh"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "codex-sol56"
+model_name = "codex/gpt-5.6-sol"
+api_base = "http://127.0.0.1:8082/openai/"
+api_key_name = "ai-proxy"
+api_format = "openai_responses_websocket"
+can_stream = true
+aliases = []
+context_window = 872000
+image = true
+thinking_mode = "enabled"
+effort = "high"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "aiberm-gpt56"
+model_name = "gpt-5.6"
+api_base = "https://aiberm.com/v1"
+api_key_name = "aiberm2"
+api_format = "openai_responses"
+can_stream = true
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "enabled"
+effort = "high"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "kimi-256k"
+model_name = "k3-256k"
+api_base = "https://api.kimi.com/coding/"
+api_key_name = "kimi-for-coding"
+api_format = "anthropic"
+can_stream = true
+max_tokens = 128000
+aliases = []
+context_window = 262144
+image = true
+thinking_mode = "adaptive"
+effort = "high"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "codex-luna"
+model_name = "codex/gpt-5.6-luna"
+api_base = "http://127.0.0.1:8082/openai/"
+api_key_name = "ai-proxy"
+api_format = "openai_responses_websocket"
+can_stream = true
+aliases = []
+context_window = 278528
+image = true
+thinking_mode = "enabled"
+effort = "max"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "ox-alpha"
+model_name = "stealth/ox-alpha"
+api_base = "https://openrouter.ai/api/v1/messages"
+api_key_name = "openrouter"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "adaptive"
+effort = "max"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "codex-astra6"
+model_name = "codex/gpt-6-astra"
+api_base = "http://127.0.0.1:8082/openai/"
+api_key_name = "ai-proxy"
+api_format = "openai_responses_websocket"
+can_stream = true
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "enabled"
+effort = "low"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "codex-sol61"
+model_name = "codex/gpt-6.1-sol"
+api_base = "http://127.0.0.1:8082/openai/"
+api_key_name = "ai-proxy"
+api_format = "openai_responses_websocket"
+can_stream = true
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "enabled"
+effort = "low"
+reserves_output_tokens = false
+transport = "auto"
+context_remaining_tool = true
+
+[[models]]
+model_id = "codex-astra"
+model_name = "codex/gpt-6.2-astra"
+api_base = "http://127.0.0.1:8082/openai/"
+api_key_name = "ai-proxy"
+api_format = "openai_responses_websocket"
+can_stream = true
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "enabled"
+effort = "low"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "codex-sol"
+model_name = "codex/gpt-6.2-sol"
+api_base = "http://127.0.0.1:8082/openai/"
+api_key_name = "ai-proxy"
+api_format = "openai_responses_websocket"
+can_stream = true
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "enabled"
+effort = "low"
+reserves_output_tokens = false
+transport = "auto"
+context_remaining_tool = true
+
+[[models]]
+model_id = "siliconflow-ds-flash"
+model_name = "deepseek-ai/DeepSeek-V4.1-Flash"
+api_base = "https://api.siliconflow.cn/"
+api_key_name = "siliconflow"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "enabled"
+effort = "max"
+reserves_output_tokens = false
+transport = "auto"
+hoist_tool_result_images = true
+
+[[models]]
+model_id = "doubao-ds-flash"
+model_name = "deepseek-v4-1-flash-261017"
+api_base = "https://ark.cn-beijing.volces.com/api/compatible"
+api_key_name = "doubao"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 800000
+image = true
+thinking_mode = "enabled"
+effort = "max"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "opencode-ds-flash"
+model_name = "deepseek-v4.1-flash"
+api_base = "https://opencode.ai/inference/go"
+api_key_name = "opencode"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "enabled"
+effort = "max"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "opencode-gemini-argon"
+model_name = "gemini-4-argon"
+api_base = "https://opencode.ai/inference/go/google/v1beta"
+api_key_name = "opencode"
+api_format = "google"
+can_stream = true
+aliases = []
+context_window = 1048576
+image = true
+thinking_mode = "enabled"
+effort = "max"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "opencode-jev-free"
+model_name = "jev-1.13-free"
+api_base = "https://opencode.ai/inference/systemone/v1/systemone"
+api_key_name = "opencode"
+api_format = "systemone"
+can_stream = true
+aliases = []
+context_window = 64000
+image = false
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "agy-neon"
+model_name = "antigravity/gemini-4-neon-high"
+api_base = "http://127.0.0.1:8082/google/v1beta"
+api_key_name = "ai-proxy"
+api_format = "google"
+can_stream = true
+aliases = []
+context_window = 1048576
+image = true
+thinking_mode = "enabled"
+effort = "high"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
+model_id = "agy-hydrogen"
+model_name = "antigravity/gemini-4-hydrogen-high"
+api_base = "http://127.0.0.1:8082/google/v1beta"
+api_key_name = "ai-proxy"
+api_format = "google"
+can_stream = true
+aliases = []
+context_window = 1048576
+image = true
+thinking_mode = "enabled"
+effort = "high"
+reserves_output_tokens = false
+transport = "auto"

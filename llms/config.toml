@@ -123,6 +123,8 @@ additional_allowed_write_paths = [
     "/Users/tizee/Library/Caches/go-build",
     "/Users/tizee/Library/Caches",
     "~/.cargo/",
+    # FEAT-722: `zhu issue` takes its id lock here (factory trigger runs).
+    "~/.llms/checkouts",
 ]
 denied_within_allowed = []
 additional_deny_read = []

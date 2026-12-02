@@ -7,3 +7,4 @@ extensions
 plugins
 *.lock
 plugin-data
+keys.toml

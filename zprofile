@@ -526,8 +526,8 @@ if $is_macOS; then
 
   # xray-core
   # export XRAY_LOCATION_CONFDIR="$HOME/.config/xray/conf"
-  export HTTP_PROXY=http://127.0.0.1:1080
-  export HTTPS_PROXY=http://127.0.0.1:1080
+  # export HTTP_PROXY=http://127.0.0.1:1080
+  # export HTTPS_PROXY=http://127.0.0.1:1080
   # Keep loopback traffic (ai-proxy on :8082, local dev servers) off the proxy.
   export NO_PROXY=127.0.0.1,localhost,::1
   export DOTNET_ROOT="/opt/homebrew/opt/dotnet/libexec"

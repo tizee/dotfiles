@@ -1,0 +1,9 @@
+# Session triggers (FEAT-722): docs/agent/triggers.md in the zhu repo.
+# A hand edit applies at the next host start (`zhu host restart`).
+
+[triggers.factory]
+workspace = "~/projects/project-AI/agents/zhu"
+cron = "0 3 * * *"
+prompt = "Use the factory skill: work one ticket from the auto queue."
+permission = "yolo"
+timeout_minutes = 90
