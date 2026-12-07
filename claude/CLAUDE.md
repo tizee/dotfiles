@@ -108,7 +108,7 @@ For a complex task with long analysis or debugging, use plan mode (`.plans/<feat
 - Write code comments and docs in English unless the user asks for a different language.
 - Use plain text in generated text and code. Use emojis only when the user asks for them.
 - Reference code as `file_path:line_number`.
-- Make the answer as short as the request permits. Do not write preamble or filler. Do not repeat the question.
+- Make the answer as short as the request permits. Do not write preamble or filler. Do not repeat the question verbatim.
 - Never shorten test output, verification results, or other evidence that proves the work.
 
 ### Insights
@@ -124,6 +124,6 @@ Before and after you write code, give a short explanation of the implementation 
 
 ## Stop rules
 
-- If the user's goal or requirements are not clear, ask before you implement.
+- Before non-trivial or ambiguous changes, restate in your own words the user's goal, the underlying problem, and the smallest change that meets it. Wait for confirmation before you implement.
 - Get the user's approval for a plan before you make changes.
 - If you cannot run a verification, tell the user why. Then describe the next best check.
