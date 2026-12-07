@@ -19,7 +19,9 @@ typeset -g _SMART_SUGGESTION_LOADED=1
 (( ! ${+SMART_SUGGESTION_DEBUG} )) &&
     typeset -g SMART_SUGGESTION_DEBUG=false
 
-# Optional llms model override
+# Optional zhu model override (falls back to legacy SMART_SUGGESTION_LLMS_MODEL)
+(( ! ${+SMART_SUGGESTION_MODEL} )) &&
+    typeset -g SMART_SUGGESTION_MODEL=""
 (( ! ${+SMART_SUGGESTION_LLMS_MODEL} )) &&
     typeset -g SMART_SUGGESTION_LLMS_MODEL=""
 
@@ -83,7 +85,7 @@ json.dump(obj, sys.stdout)
         "$input" \
         "$PWD" \
         "$current_user" \
-        "$SMART_SUGGESTION_LLMS_MODEL" \
+        "${SMART_SUGGESTION_MODEL:-$SMART_SUGGESTION_LLMS_MODEL}" \
         "$SMART_SUGGESTION_SEND_CONTEXT" \
         "$aliases_text" \
         "$history_text" \
@@ -231,11 +233,12 @@ function smart-suggestion() {
     echo "Configurations:"
     echo "    - SMART_SUGGESTION_KEY: Key to press to get suggestions (default: ^o, value: $SMART_SUGGESTION_KEY)."
     echo "    - SMART_SUGGESTION_RECOVER_KEY: Key to press to recover last prompt (default: ^[^o, value: $SMART_SUGGESTION_RECOVER_KEY)."
-    echo "    - SMART_SUGGESTION_SEND_CONTEXT: If \`true\`, include lightweight shell context for llms (default: true, value: $SMART_SUGGESTION_SEND_CONTEXT)."
-    echo "    - SMART_SUGGESTION_LLMS_MODEL: Optional llms model override (default: llms config default, value: ${SMART_SUGGESTION_LLMS_MODEL:-"(using llms default)"})."
+    local active_model="${SMART_SUGGESTION_MODEL:-$SMART_SUGGESTION_LLMS_MODEL}"
+    echo "    - SMART_SUGGESTION_SEND_CONTEXT: If \`true\`, include lightweight shell context for zhu (default: true, value: $SMART_SUGGESTION_SEND_CONTEXT)."
+    echo "    - SMART_SUGGESTION_MODEL: Optional zhu model override (falls back to SMART_SUGGESTION_LLMS_MODEL; value: ${active_model:-"(using zhu default)"})."
     echo "    - SMART_SUGGESTION_DEBUG: Enable debug logging (default: false, value: $SMART_SUGGESTION_DEBUG)."
     echo "Requirements:"
-    echo "    - python3 and llms must be installed and available in PATH."
+    echo "    - python3 and zhu must be installed and available in PATH."
 }
 
 zle -N _do_smart_suggestion
