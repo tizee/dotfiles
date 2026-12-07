@@ -134,6 +134,16 @@ protected_subdirs = [
 ]
 additional_protected_subdirs = []
 
+# FEAT-751/753: egress allowlist for sandboxed processes and WebFetch.
+# Uncommenting the table turns the policy on for EVERY interactive session.
+# To fence only unattended runs, give the trigger its own table instead
+# (triggers.toml, FEAT-755); interactive sessions then stay unrestricted.
+# allow_local = true opens all loopback (dev servers, and also the local
+# Shadowrocket port, which then bypasses the allow list).
+# [agent.bash.sandbox.network]
+# allow = ["github.com", "*.github.com", "*.githubusercontent.com", "crates.io", "*.crates.io", "static.rust-lang.org"]
+# allow_local = true
+
 [agent.hooks]
 intercept = []
 observe = []
@@ -145,7 +155,7 @@ observe = []
 # event = "post_tool_use"
 # command = "..."
 
-[agent.ui]
+[tui]
 auto_resolve_mentions = true
 invert_diff_colors = true
 tui_mode = "alt-screen" # "alt-screen" | "inline"
@@ -153,34 +163,45 @@ streaming = true
 collapse_thinking = false
 tool_calls = "grouped" # "grouped" | "all"
 dvd = true
+terminal_resume = "auto" # "auto" | "off"
+terminal_status = "auto" # "auto" | "off"
 
-[agent.ui.statusline]
+[tui.statusline]
 command = "~/.config/llms/statusline.sh"
 update_interval_ms = 300
 
-[agent.ui.notifications]
+[tui.notifications]
 enabled = true
 method = "auto" # "auto" | "osc9" | "bel"
 
-[agent.ui.theme.surface]
+[tui.keybindings]
+# leader = "ctrl+]"
+# [tui.keybindings.global]
+# "leader>s" = "/settings"
+# [tui.keybindings.editor]
+# [tui.keybindings.pane]
+# [tui.keybindings.terminal]
+# [tui.keybindings.history]
+
+[tui.theme.surface]
 # Optional #RRGGBB overrides: ink, canvas, elevated, focus, hover, border
 
-[agent.ui.theme.text]
+[tui.theme.text]
 # Optional #RRGGBB overrides: primary, strong, muted, dim
 
-[agent.ui.theme.accent]
+[tui.theme.accent]
 # Optional #RRGGBB overrides: primary, strong, lavender
 
-[agent.ui.theme.semantic]
+[tui.theme.semantic]
 # Optional #RRGGBB overrides: success, warning, error, tool
 
-[agent.ui.theme.selection]
-# Optional #RRGGBB overrides: bg, fg, visual_fg
+[tui.theme.selection]
+# Optional #RRGGBB overrides: history, visual, search_match, search_current, visual_cursor
 
-[agent.ui.theme.diff]
+[tui.theme.diff]
 # Optional #RRGGBB overrides: added, removed, added_highlight, removed_highlight
 
-[agent.ui.theme.syntax]
+[tui.theme.syntax]
 # Optional #RRGGBB or 0-255 index overrides:
 # keyword, string, comment, number, function, type, parameter, invalid
 

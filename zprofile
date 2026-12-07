@@ -299,7 +299,7 @@ if $is_macOS; then
 
   ## Android
   ## https://stackoverflow.com/questions/52524112/how-do-i-install-java-on-mac-osx-allowing-version-switching
-  #PATH="$HOME/Library/Android/sdk/emulator:$PATH"
+  PATH="$HOME/Library/Android/sdk/emulator:$PATH"
   #PATH="$HOME/Library/Android/sdk/platform-tools:$PATH"
   #PATH="$HOME/Library/Android/sdk/tools/bin:$PATH"
   #PATH="$HOME/Library/Android/sdk/tools:$PATH"

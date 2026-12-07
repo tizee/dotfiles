@@ -6,4 +6,9 @@ workspace = "~/projects/project-AI/agents/zhu"
 cron = "0 3 * * *"
 prompt = "Use the factory skill: work one ticket from the auto queue."
 permission = "yolo"
+# FEAT-755: this run's own egress policy; interactive sessions stay open.
+# Sandboxed commands and WebFetch reach only these hosts (through the egress
+# proxy). allow_local opens loopback, Shadowrocket's port included.
+# Revert to network = "allow-all" if a nightly run needs more.
+network = { allow = ["github.com", "*.github.com", "*.githubusercontent.com", "crates.io", "*.crates.io", "static.rust-lang.org"], allow_local = true }
 timeout_minutes = 90

@@ -754,6 +754,21 @@ reserves_output_tokens = false
 transport = "auto"
 
 [[models]]
+model_id = "opencode-minimax"
+model_name = "minimax-m4"
+api_base = "https://opencode.ai/inference/go"
+api_key_name = "opencode"
+api_format = "anthropic"
+can_stream = true
+aliases = []
+context_window = 1000000
+image = true
+thinking_mode = "enabled"
+effort = "max"
+reserves_output_tokens = false
+transport = "auto"
+
+[[models]]
 model_id = "opencode-gemini-argon"
 model_name = "gemini-4-argon"
 api_base = "https://opencode.ai/inference/go/google/v1beta"
