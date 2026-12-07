@@ -535,7 +535,7 @@ if $is_macOS; then
   # SMART SUGGESTION - Privacy-focused configuration
   export SMART_SUGGESTION_KEY='^o'
   export SMART_SUGGESTION_RECOVER_KEY='^y'
-  export SMART_SUGGESTION_LLMS_MODEL="gpt-fast"
+  export SMART_SUGGESTION_LLMS_MODEL="opencode-ds-flash"
 
   # codex
   alias cdxs='codex --search --sandbox=danger-full-access --ask-for-approval=never -c sandbox_workspace_write.network_access=true'

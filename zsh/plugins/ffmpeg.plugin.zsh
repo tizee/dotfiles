@@ -32,6 +32,16 @@ _ffmpeg_is_videotoolbox_available() {
     ffmpeg -hide_banner -encoders 2>&1 | command grep -q "${codec}_videotoolbox"
 }
 
+# Map x264 CRF (0-51, lower is better) to VideoToolbox quality (1-100, higher is better)
+_ffmpeg_crf_to_vt_quality() {
+    local crf="${1:-$FFMPEG_DEFAULT_CRF}"
+    (( crf < 0 )) && crf=0
+    (( crf > 51 )) && crf=51
+    local quality=$(( 100 - crf * 100 / 51 ))
+    (( quality < 1 )) && quality=1
+    print $quality
+}
+
 # Convert time (HH:MM:SS or seconds) to seconds
 _ffmpeg_time_to_seconds() {
     local time="$1"
@@ -316,12 +326,15 @@ convert_video() {
     esac
 
     # Try hardware encoding
+    # VideoToolbox ignores x264 presets; -q:v is 1-100 with higher = better quality,
+    # so the CRF value must be inverted before it is passed here.
     if _ffmpeg_is_videotoolbox_available "$hw_codec"; then
         print "Trying hardware encoding..." >&2
+        local vt_quality
+        vt_quality=$(_ffmpeg_crf_to_vt_quality "$crf")
         if ffmpeg -i "$input" \
             -c:v "${hw_codec}_videotoolbox" \
-            -q:v "$crf" \
-            -preset "$preset" \
+            -q:v "$vt_quality" \
             -c:a copy \
             "$output" 2>/dev/null; then
             print "Hardware encoding successful" >&2
@@ -337,6 +350,78 @@ convert_video() {
         -preset "$preset" \
         -crf "$crf" \
         -c:a copy \
+        "$output"
+}
+
+# Re-encode a video for social platform publishing
+# Output: H.264 High@4.1, yuv420p, 30fps, AAC audio, faststart
+# Usage: publish_video <input> <output> [crf] [layout]
+#   crf: 0-51 (default: 18, lower = better quality; 21 is a good size/quality tradeoff)
+#   layout: landscape (1920x1080, default) | vertical (1080x1920, blurred fill)
+#           | vertical-crop (1080x1920, center crop)
+publish_video() {
+    (( $# < 2 )) && {
+        print "Usage: publish_video <input> <output> [crf] [layout]" >&2
+        print "  crf: 0-51 (default: $FFMPEG_DEFAULT_CRF, lower = better quality)" >&2
+        print "  layout: landscape (1920x1080, default)" >&2
+        print "          vertical (1080x1920, full frame over blurred fill)" >&2
+        print "          vertical-crop (1080x1920, fill frame and cut the sides)" >&2
+        return 1
+    }
+
+    local input="$1" output="$2" crf="${3:-$FFMPEG_DEFAULT_CRF}" layout="${4:-landscape}"
+
+    _ffmpeg_check_file "$input" || return 1
+
+    local filter size_label
+    case "$layout" in
+        landscape)
+            size_label="1920x1080"
+            # Keep the full frame: scale to fit inside 1080p, then pad instead of cropping
+            filter="scale=1920:1080:force_original_aspect_ratio=decrease:flags=lanczos,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p"
+            ;;
+        vertical)
+            size_label="1080x1920"
+            # Keep the full frame over a blurred fill. The fill is blurred at 1/4 size
+            # and scaled back up: same look, far less work than a full-size blur.
+            filter="split=2[bg][fg];[bg]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,scale=270:480,gblur=sigma=8,scale=1080:1920,eq=brightness=-0.12[bg2];[fg]scale=1080:1920:force_original_aspect_ratio=decrease:flags=lanczos[fg2];[bg2][fg2]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p"
+            ;;
+        vertical-crop)
+            size_label="1080x1920"
+            # Fill the frame; the sides of landscape sources are cut off
+            filter="scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,setsar=1,format=yuv420p"
+            ;;
+        *)
+            print "Error: Invalid layout '$layout'. Use: landscape, vertical, or vertical-crop" >&2
+            return 1
+            ;;
+    esac
+
+    if [[ -f "$output" ]]; then
+        print -n "Output exists. Overwrite? (y/N): " >&2
+        read -r overwrite
+        [[ "$overwrite" != "y" && "$overwrite" != "Y" ]] && {
+            print "Cancelled" >&2
+            return 1
+        }
+    fi
+
+    # Re-encode audio to AAC when present; platforms reject some source codecs
+    local -a audio_args
+    if [[ -n "$(ffprobe -v error -select_streams a:0 -show_entries stream=index -of csv=p=0 "$input")" ]]; then
+        audio_args=(-c:a aac -b:a 128k)
+    else
+        audio_args=(-an)
+    fi
+
+    print "Publishing: $input -> $output ($size_label, 30fps, CRF $crf)" >&2
+
+    ffmpeg -i "$input" \
+        -vf "$filter" \
+        -c:v libx264 -preset slow -crf "$crf" -profile:v high -level:v 4.1 -g 60 \
+        -r 30 -fps_mode cfr \
+        "${audio_args[@]}" \
+        -movflags +faststart \
         "$output"
 }
 
