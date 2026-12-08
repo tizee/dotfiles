@@ -1,23 +1,29 @@
 # Zsh Startup Performance
 
-Benchmark-driven optimization notes for this config. Last measured 2026-07-06 on
+Benchmark-driven optimization notes for this config. Last measured 2026-12-08 on
 an Apple Silicon Mac.
 
 ## Current Numbers
 
-| Scenario | Command | Mean (hyperfine, 15 runs) |
-|----------|---------|---------------------------|
-| Interactive (tmux new pane) | `zsh -i -c exit` | ~40ms |
-| Login (new terminal window) | `zsh -l -i -c exit` | ~48ms |
+| Scenario | Command / Method | Mean / Median |
+|----------|------------------|---------------|
+| Interactive (`-c exit`) | `zsh -i -c exit` (hyperfine, 15 runs) | **12.4 ms** ± 0.2 ms |
+| Login (`-c exit`) | `zsh -l -i -c exit` (hyperfine, 15 runs) | **14.6 ms** ± 0.2 ms |
+| Real PTY Interactive (`/tmp`) | PTY `120x40` `zsh -i` to first `➜` | **29.1 ms** (median) |
+| Real PTY Interactive (dirty git) | PTY `120x40` `zsh -i` to first `➜` | **34.4 ms** (median) |
+| Real PTY Login (`/tmp`, logo+fortune) | PTY `120x40` `zsh -li` to first `➜` | **33.6 ms** (median) |
+| Real PTY Login (dirty git, logo+fortune) | PTY `120x40` `zsh -li` to first `➜` | **40.0 ms** (median) |
 
 History:
 
-| Date | Interactive | Login | Change |
-|------|-------------|-------|--------|
-| ~2021 (pre-optimization) | ~180ms | - | oh-my-zsh era baseline |
-| ~2023 | ~36ms | - | custom config, zwc compilation, lazy loading |
-| 2026-07-06 (before fix) | 53ms | 92ms | compinit cache had silently broken |
-| 2026-07-06 (after fix) | 40ms | 48ms | compinit touch fix, brew shellenv inlined, forks removed |
+| Date | `zsh -i` | `zsh -l -i` | Real PTY `zsh -li` (dirty git) | Change |
+|------|----------|-------------|--------------------------------|--------|
+| ~2021 (pre-optimization) | ~180 ms | - | - | oh-my-zsh era baseline |
+| ~2023 | ~36 ms | - | - | custom config, lazy loading |
+| 2026-07-06 (before fix) | 53 ms | 92 ms | - | compinit cache had silently broken |
+| 2026-07-06 (after fix) | 40 ms | 48 ms | - | compinit touch fix, brew shellenv inlined, forks removed |
+| 2026-12-08 (before fix) | 33.9 ms | 48.4 ms | 117.7 ms (~200 ms cold) | baseline re-audit with real PTY profiling |
+| 2026-12-08 (after fix) | **12.4 ms** | **14.6 ms** | **40.0 ms** (51 ms cold) | fixed broken `.zwc`, `zle -F` deferral, `gitstatus_start -a`, 0-fork+async git line stats, static `JAVA_HOME`, pre-rendered fortune cache, removed remaining forks |
 
 ## Methodology: Benchmark-Driven Optimization
 
@@ -125,21 +131,35 @@ builtin equivalents for most startup-time queries:
 
 Individually small; collectively ~8ms on the login path.
 
-### 4. Defer non-critical plugin loading
+### 4. Defer non-critical plugin loading past first prompt (`zle -F`)
 
-zsh-syntax-highlighting only matters once you start typing, not before the
-first prompt renders. It is loaded from a one-shot `precmd` hook:
+`zsh-syntax-highlighting` (~8ms) only matters once you start typing. A one-shot
+`precmd` hook still runs *before* the first prompt paints — it only hides the
+cost from `zsh -i -c exit`. To defer past the first prompt render with zero
+forks, schedule a one-shot `zle -F` handler on `/dev/null` from `precmd`:
 
 ```zsh
-function _load_syntax_highlighting() {
+function _load_syntax_highlighting_deferred() {
+  local fd=$1
+  zle -F "$fd"
+  exec {fd}<&-
+  unfunction _load_syntax_highlighting_deferred _schedule_syntax_highlighting 2>/dev/null
   source "$ZSHDIR/vendor/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
-  add-zsh-hook -d precmd _load_syntax_highlighting  # self-remove
 }
-add-zsh-hook precmd _load_syntax_highlighting
+function _schedule_syntax_highlighting() {
+  add-zsh-hook -d precmd _schedule_syntax_highlighting
+  if [[ -o zle ]]; then
+    local fd
+    exec {fd}</dev/null
+    zle -F "$fd" _load_syntax_highlighting_deferred
+  else
+    source "$ZSHDIR/vendor/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
+  fi
+}
+add-zsh-hook precmd _schedule_syntax_highlighting
 ```
 
-This moves ~4ms off the prompt-visible critical path. The same trick works for
-any plugin that only affects interactive editing.
+This genuinely moves ~8ms off the prompt-visible critical path.
 
 ### 5. Autoload functions instead of sourcing them
 
@@ -156,22 +176,29 @@ autoloading defers that to first use.
 
 ### 6. Compile scripts to wordcode (`.zwc`), off the critical path
 
-zlogin runs `zwc_watcher &!` — a **disowned background job** that
-`zrecompile`s zshrc/zprofile/zshenv, all plugins, autoloaded functions, and
-the completion dump. Zsh transparently prefers a `.zwc` file when it is newer
-than its source, skipping the parse step on subsequent startups.
+zlogin runs `zwc_watcher &!` — a **disowned background job** protected by a
+non-blocking `zsystem flock -t 0` lock so concurrent shells never race. It uses
+a zero-fork mtime check (`"$f" -nt "${f}.zwc"`) and runs `zcompile "$f"` on
+`.zcompdump`, core startup files, prompt/helper scripts, plugins, widgets,
+vendor plugins, and autoloaded functions.
 
-Two details matter:
+**Pitfall fixed (2026-12-08)**: The previous `zrecompile -pqn` passed an invalid
+`-n` flag (`zrecompile` only accepts `-t`, `-q`, `-p`), causing it to exit 1
+silently and produce zero `.zwc` files. Compiling `.zcompdump` alone cuts
+`compinit -C` from ~9.4ms to ~1.7ms.
 
-- It runs in zlogin (last startup file) and in the background, so compilation
-  cost is never paid on the prompt-visible path.
-- `zrecompile -p` only recompiles when the source is newer — idempotent.
+### 7. Keep the prompt asynchronous and zero-fork on the hot path
 
-### 7. Keep the prompt synchronous-cheap
-
-The prompt uses gitstatus (a daemon holding the repo index) instead of forking
-`git status` per prompt. Startup cost is a one-time `gitstatus_start`
-(~0.8ms); per-prompt cost is an IPC roundtrip instead of a fork.
+- `gitstatus_start -a` starts `gitstatusd` asynchronously at the top of `zshrc`
+  so it boots in parallel with plugins and `compinit` (~12ms hidden); the first
+  `precmd` completes the handshake in <1ms.
+- `__git_line_stats` uses `$VCS_STATUS_WORKDIR`, pure-zsh cache keys, `zstat`
+  (`zsh/stat`), and builtin `read` for a **0-fork cache hit (~0.08ms vs 17.1ms)**.
+  When the 20s cache is stale or missing, it refreshes asynchronously via
+  `zle -F` + `zle reset-prompt` instead of blocking the prompt for ~100ms.
+- `zlogin` pre-renders the next `fortune | bubblesay` quote to
+  `~/.cache/zsh/fortune_{large,small}.txt` in the background and prints the
+  cached quote via `$(<file)` (**~0.1ms vs 24.3ms**).
 
 ## Benchmark Tooling in This Directory
 
@@ -190,13 +217,11 @@ hyperfine --warmup 3 'zsh -i -c exit' 'zsh -l -i -c exit'
 
 ## Pitfalls Checklist
 
-- [ ] Benchmarking only `zsh -i` and missing zprofile/zlogin hotspots
+- [ ] Benchmarking only `zsh -i -c exit` and missing real-PTY `precmd`, `gitstatus_start`, and `zlogin` costs
+- [ ] Deferring to `precmd` instead of `zle -F` (hides cost from `-c exit` without improving first-prompt latency)
+- [ ] Silent `.zwc` failure (`zrecompile -pqn` invalid flag) — verify `.zwc` files actually exist on disk
 - [ ] mtime-based cache whose producer never bumps the mtime (compinit)
-- [ ] `eval "$(tool init)"` accumulating over the years, one per tool
-- [ ] Trusting a years-old "already optimized" label — caches rot silently;
-      re-profile occasionally
-- [ ] Comparing single runs instead of distributions (first run after edit
-      pays .zwc recompile + cold cache; always warm up)
-- [ ] `zsh -i -c exit` has no TTY: job control (`setopt monitor`) is off, so
-      gitstatus prints an init error during benchmarks — harmless artifact,
-      not a regression
+- [ ] `eval "$(tool init)"` or `$(/usr/libexec/java_home ...)` accumulating over the years
+- [ ] `if $(which tool)` actually executing `tool` on every startup instead of `(( ${+commands[tool]} ))`
+- [ ] Trusting a years-old "already optimized" label — caches rot silently; re-profile occasionally
+- [ ] Comparing single runs instead of distributions (first run after edit pays `.zwc` recompile + cold cache; always warm up)

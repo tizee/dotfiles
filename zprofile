@@ -310,7 +310,11 @@ if $is_macOS; then
   ## mac sdk related
   #alias sdkroot='xcrun --sdk macosx --show-sdk-path'
 
-  export JAVA_HOME=$(/usr/libexec/java_home -v 17)
+  if [[ -d "/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home" ]]; then
+    export JAVA_HOME="/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home"
+  else
+    export JAVA_HOME=$(/usr/libexec/java_home -v 17)
+  fi
   PATH="$JAVA_HOME/bin:$PATH"
 
   #alias java8='export JAVA_HOME=$JAVA_8_HOME'

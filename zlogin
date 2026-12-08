@@ -1,72 +1,113 @@
 #!/usr/bin/env zsh
 
-# Terminal size detection for adaptive display
-local term_cols=${COLUMNS:-$(tput cols 2>/dev/null || echo 80)}
-local term_rows=${LINES:-$(tput lines 2>/dev/null || echo 24)}
-local is_small_term=false
-(( term_cols < 65 || term_rows < 20 )) && is_small_term=true
+# Interactive prologue (logo + cached fortune) - only on a real TTY
+if [[ $- == *i* && -t 1 ]]; then
+  () {
+    # Terminal size detection (zsh sets COLUMNS/LINES on a TTY; avoid tput fork when present)
+    local term_cols=${COLUMNS:-$(tput cols 2>/dev/null || echo 80)}
+    local term_rows=${LINES:-$(tput lines 2>/dev/null || echo 24)}
+    local is_small_term=false
+    (( term_cols < 65 || term_rows < 20 )) && is_small_term=true
 
-# use ANSI shadow style logo - only show in interactive terminals (not in tmux)
-# Logo requires 62 columns, skip on small terminals
-if [[ $PROLOGUE_LOGO && $- == *i* && -z $TMUX ]] && ! $is_small_term; then
-  echo "\033[94m"
-  echo " ████████╗██╗███████╗███████╗███████╗ ███████╗███████╗██╗  ██╗"
-  echo " ╚══██╔══╝██║╚══███╔╝██╔════╝██╔════╝ ╚══███╔╝██╔════╝██║  ██║"
-  echo "    ██║   ██║  ███╔╝ █████╗  █████╗     ███╔╝ ███████╗███████║"
-  echo "    ██║   ██║ ███╔╝  ██╔══╝  ██╔══╝    ███╔╝  ╚════██║██╔══██║"
-  echo "    ██║   ██║███████╗███████╗███████╗ ███████╗███████║██║  ██║"
-  echo "    ╚═╝   ╚═╝╚══════╝╚══════╝╚══════╝ ╚══════╝╚══════╝╚═╝  ╚═╝"
-  echo "\033[m"
-fi
-# Skip fortune in tmux skill sessions to save tokens (sockets in claude-tmux-sockets dir)
-if [[ $PROLOGUE_FORTUNE && $- == *i* && $TMUX != *claude-tmux-sockets* ]]; then
-  # alan-kay
-  # kk-99
-  # song
-  # unix
-  # learning
-  local quotes=(
-    naval-on-wealth
-    naval-on-happiness
-    naval-bonus
-    the-art-of-doing-science-and-engineering
-  )
-  if $is_small_term; then
-    # Small terminal: plain fortune with word-wrap, no box decoration
-    fortune -s "${quotes[@]}" 2>/dev/null | fold -s -w $((term_cols - 2))
-  else
-    # Large terminal: use bubblesay box decoration
-    fortune "${quotes[@]}" | bubblesay
-  fi
+    # use ANSI shadow style logo - only show in interactive terminals (not in tmux)
+    # Logo requires 62 columns, skip on small terminals
+    if [[ -n $PROLOGUE_LOGO && -z $TMUX ]] && ! $is_small_term; then
+      print -r -- $'\033[94m'
+      print -r -- " ████████╗██╗███████╗███████╗███████╗ ███████╗███████╗██╗  ██╗"
+      print -r -- " ╚══██╔══╝██║╚══███╔╝██╔════╝██╔════╝ ╚══███╔╝██╔════╝██║  ██║"
+      print -r -- "    ██║   ██║  ███╔╝ █████╗  █████╗     ███╔╝ ███████╗███████║"
+      print -r -- "    ██║   ██║ ███╔╝  ██╔══╝  ██╔══╝    ███╔╝  ╚════██║██╔══██║"
+      print -r -- "    ██║   ██║███████╗███████╗███████╗ ███████╗███████║██║  ██║"
+      print -r -- "    ╚═╝   ╚═╝╚══════╝╚══════╝╚══════╝ ╚══════╝╚══════╝╚═╝  ╚═╝"
+      print -r -- $'\033[m'
+    fi
+
+    # Skip fortune in tmux skill sessions to save tokens (sockets in claude-tmux-sockets dir)
+    if [[ -n $PROLOGUE_FORTUNE && $TMUX != *claude-tmux-sockets* ]]; then
+      local _fortune_cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
+      local _fortune_cache_file
+      if $is_small_term; then
+        _fortune_cache_file="${_fortune_cache_dir}/fortune_small.txt"
+      else
+        _fortune_cache_file="${_fortune_cache_dir}/fortune_large.txt"
+      fi
+
+      function _zlogin_render_fortune() {
+        local small="$1" cols="$2" out="$3"
+        local quotes=(
+          naval-on-wealth
+          naval-on-happiness
+          naval-bonus
+          the-art-of-doing-science-and-engineering
+        )
+        [[ -d "${out:h}" ]] || mkdir -p "${out:h}" 2>/dev/null
+        local tmp="${out}.tmp.$$"
+        if $small; then
+          fortune -s "${quotes[@]}" 2>/dev/null | fold -s -w $((cols - 2)) > "$tmp"
+        else
+          fortune "${quotes[@]}" 2>/dev/null | bubblesay > "$tmp"
+        fi
+        [[ -s "$tmp" ]] && mv -f "$tmp" "$out" || rm -f "$tmp"
+      }
+
+      if [[ -s "$_fortune_cache_file" ]]; then
+        # Show pre-rendered quote immediately (~0.1ms, 0 forks)
+        print -r -- "$(<"$_fortune_cache_file")"
+      else
+        # Cold cache: generate once synchronously so first shell still shows a quote
+        _zlogin_render_fortune "$is_small_term" "$term_cols" "$_fortune_cache_file"
+        [[ -s "$_fortune_cache_file" ]] && print -r -- "$(<"$_fortune_cache_file")"
+      fi
+
+      # Pre-render the next quote asynchronously for the next login shell
+      (_zlogin_render_fortune "$is_small_term" "$term_cols" "$_fortune_cache_file") &!
+      unfunction _zlogin_render_fortune 2>/dev/null
+    fi
+  }
 fi
 
 # Execute code in the background to not affect the current session
 function zwc_watcher() {
-    # <https://github.com/zimfw/zimfw/blob/master/login_init.zsh>
     setopt LOCAL_OPTIONS EXTENDED_GLOB
-    autoload -U zrecompile
-    local ZSH_CONFIG=$HOME/.config/zsh
-    local ZSH_PLUGINS=$ZSH_CONFIG/plugins
-    local ZSH_FUNCS=$ZSH_CONFIG/autoloaded
+    zmodload -F zsh/system b:zsystem 2>/dev/null
 
-    # Compile zcompdump, if modified, to increase startup speed.
-    zcompdump="${ZDOTDIR:-$HOME}/.zcompdump"
-    if [[ -s "$zcompdump" && (! -s "${zcompdump}.zwc" || "$zcompdump" -nt "${zcompdump}.zwc") ]]; then
-        zrecompile -pqn "$zcompdump"
+    local cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
+    [[ -d "$cache_dir" ]] || mkdir -p "$cache_dir" 2>/dev/null
+    local lock_file="${cache_dir}/zwc_watcher.lock"
+    local lock_fd
+    # Non-blocking lock prevents concurrent login shells from racing on .zwc writes
+    if (( ${+builtins[zsystem]} )); then
+        : > "$lock_file" 2>/dev/null
+        zsystem flock -t 0 -f lock_fd "$lock_file" 2>/dev/null || return 0
     fi
-    # zcompile .zshrc
-    zrecompile -pqn ${ZDOTDIR:-${HOME}}/.zshrc
-    zrecompile -pqn ${ZDOTDIR:-${HOME}}/.zprofile
-    zrecompile -pqn ${ZDOTDIR:-${HOME}}/.zshenv
-    # recompile all zsh or sh
-    for f in $ZSH_PLUGINS/**/*.*sh
+
+    local ZSH_CONFIG=$HOME/.config/zsh
+    local zdot=${ZDOTDIR:-$HOME}
+    local f
+
+    for f in \
+        "${zdot}/.zcompdump" \
+        "${zdot}/.zshrc" \
+        "${zdot}/.zprofile" \
+        "${zdot}/.zshenv" \
+        "${zdot}/.zlogin" \
+        "$ZSH_CONFIG/tizee-prompt.zsh" \
+        "$ZSH_CONFIG/functions.zsh" \
+        "$ZSH_CONFIG/mangit.zsh" \
+        "$ZSH_CONFIG/env-loader.zsh" \
+        "$ZSH_CONFIG/vendor/zsh-autosuggestions/zsh-autosuggestions.zsh" \
+        "$ZSH_CONFIG/vendor/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh" \
+        $ZSH_CONFIG/plugins/*.plugin.zsh(N.) \
+        $ZSH_CONFIG/widgets/*.widget.zsh(N.) \
+        $ZSH_CONFIG/autoloaded/*(N.)
     do
-        zrecompile -pqn $f
+        [[ "$f" == *.zwc ]] && continue
+        if [[ -s "$f" && (! -s "${f}.zwc" || "$f" -nt "${f}.zwc") ]]; then
+            zcompile "$f" 2>/dev/null
+        fi
     done
-    for func in $ZSH_FUNCS/**/*
-    do
-        zrecompile -pqn $func
-    done
+
+    (( ${+lock_fd} )) && zsystem flock -u "$lock_fd" 2>/dev/null
 }
 zwc_watcher &!
 

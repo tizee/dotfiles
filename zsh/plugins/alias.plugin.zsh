@@ -87,7 +87,7 @@ alias -g tarsee="tar tvf " # list files
 # }}}
 
 # ========== Linux ========== {{{
-if [ $is_Linux ];then
+if $is_Linux; then
   # Archlinux
   # TODO: extract to another script file
   if [ -e "/usr/bin/pacman" ];then
@@ -106,7 +106,7 @@ fi
 
 # ========== macOS ========== {{{
 
-if [ $is_macOS ];then
+if $is_macOS; then
   if [ -e "/usr/local/bin/brew" ];then
     alias brewup="brew upgrade"
     # disable homebrew auto update
@@ -214,7 +214,7 @@ function download-ytb {
 # }}}
 
 # ========== cmake ========== {{{
-if $(which cmake) >/dev/null; then
+if (( ${+commands[cmake]} )); then
   # emit compile_commands.json for clangd
   # see https://clang.llvm.org/docs/JSONCompilationDatabase.html
   # and https://clangd.llvm.org/installation.html#project-setup
@@ -231,7 +231,7 @@ alias nvi="nvim"
 # }}}
 
 # ========== exa ========= {{{
-if [[ "$(command -v exa)" ]]; then
+if (( ${+commands[exa]} )); then
   unalias -m 'ls'
   unalias -m 'la'
   unalias -m 'll'

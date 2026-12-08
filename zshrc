@@ -81,13 +81,27 @@ setopt append_history         # append to history rather than overwrite
 # Load autosuggestions immediately (lightweight)
 [ -e $ZSHDIR/vendor/zsh-autosuggestions/zsh-autosuggestions.zsh ] && source "$ZSHDIR/vendor/zsh-autosuggestions/zsh-autosuggestions.zsh"
 
-# Defer syntax highlighting to after prompt (saves ~4ms on startup)
-if [ -e $ZSHDIR/vendor/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]; then
-  function _load_syntax_highlighting() {
+# Defer syntax highlighting until after the first prompt renders (saves ~8ms on startup)
+if [[ -e $ZSHDIR/vendor/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]]; then
+  function _load_syntax_highlighting_deferred() {
+    local fd=$1
+    zle -F "$fd"
+    exec {fd}<&-
+    unfunction _load_syntax_highlighting_deferred _schedule_syntax_highlighting 2>/dev/null
     source "$ZSHDIR/vendor/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
-    add-zsh-hook -d precmd _load_syntax_highlighting
   }
-  add-zsh-hook precmd _load_syntax_highlighting
+  function _schedule_syntax_highlighting() {
+    add-zsh-hook -d precmd _schedule_syntax_highlighting
+    if [[ -o zle ]]; then
+      local fd
+      exec {fd}</dev/null
+      zle -F "$fd" _load_syntax_highlighting_deferred
+    else
+      unfunction _load_syntax_highlighting_deferred _schedule_syntax_highlighting 2>/dev/null
+      source "$ZSHDIR/vendor/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
+    fi
+  }
+  add-zsh-hook precmd _schedule_syntax_highlighting
 fi
 if [ -d $ZSHDIR/vendor/zsh-completions/src ];then
   fpath=("$ZSHDIR/vendor/zsh-completions/src" ${fpath[@]})

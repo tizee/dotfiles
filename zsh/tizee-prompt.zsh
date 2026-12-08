@@ -13,10 +13,11 @@
 # modified from gitstaus
 # {{{
 zmodload zsh/datetime
+zmodload -F zsh/stat b:zstat
 # Source gitstatus.plugin.zsh from $GITSTATUS_DIR or from the same directory
 # in which the current script resides if the variable isn't set.
 
-if $(uname -r | grep 'microsoft' > /dev/null); then
+if [[ $SYSTEM == Linux && -r /proc/version && "$(</proc/version)" == *[Mm]icrosoft* ]]; then
   # wsl
   export GITSTATUS_DIR=${GITSTATUS_DIR:-"/home/linuxbrew/.linuxbrew/opt/gitstatus"}
   # ip
@@ -120,54 +121,96 @@ ZSH_HIGHLIGHT_STYLES[path]='fg=cyan,underline'
 GIT_LINE_STATS_CACHE_DIR="/tmp/zsh_git_stats_cache"
 GIT_LINE_STATS_CACHE_TTL=20
 
-function __git_line_stats() {
-  typeset -g _GIT_LINE_ADDED=0
-  typeset -g _GIT_LINE_REMOVED=0
-
-  # Already confirmed by caller, but be defensive
-  local workdir=${1:-$PWD}
-
-  local repo_root
-  repo_root=$(git -C "$workdir" rev-parse --show-toplevel 2>/dev/null) || return 1
-
-  local cache_key=$(echo -n "$repo_root" | md5 -q 2>/dev/null || echo -n "$repo_root" | cksum | cut -d' ' -f1)
-  local cache_file="${GIT_LINE_STATS_CACHE_DIR}/${cache_key}.cache"
-
-  if [[ -f "$cache_file" ]]; then
-    local cache_mtime=$(stat -f %m "$cache_file" 2>/dev/null)
-    if [[ -n $cache_mtime ]] && (( EPOCHSECONDS - cache_mtime < GIT_LINE_STATS_CACHE_TTL )); then
-      _GIT_LINE_ADDED=$(head -1 "$cache_file")
-      _GIT_LINE_REMOVED=$(tail -1 "$cache_file")
-      return 0
-    fi
-  fi
-
+function __git_line_stats_compute() {
+  local repo_root="$1" cache_file="$2"
   local staged_added=0 staged_removed=0 unstaged_added=0 unstaged_removed=0
+  local staged_stats unstaged_stats
 
-  local staged_stats
   staged_stats=$(git -C "$repo_root" diff --numstat --cached 2>/dev/null | awk '{a+=$1; d+=$2} END {print a+0, d+0}')
   staged_added=${staged_stats%% *}
   staged_removed=${staged_stats##* }
 
-  local unstaged_stats
   unstaged_stats=$(git -C "$repo_root" diff --numstat 2>/dev/null | awk '{a+=$1; d+=$2} END {print a+0, d+0}')
   unstaged_added=${unstaged_stats%% *}
   unstaged_removed=${unstaged_stats##* }
 
   local untracked_lines=0
-  local untracked_files
-  untracked_files=$(git -C "$repo_root" ls-files --others --exclude-standard 2>/dev/null)
-  if [[ -n $untracked_files ]]; then
-    untracked_lines=$(echo "$untracked_files" | while read -r f; do
-      [[ -f "$repo_root/$f" ]] && wc -l < "$repo_root/$f" 2>/dev/null || echo 0
-    done | awk '{s+=$1} END {print s+0}')
+  local -a untracked_files
+  untracked_files=(${(0)"$(git -C "$repo_root" ls-files -z --others --exclude-standard 2>/dev/null)"})
+  if (( ${#untracked_files} > 0 )); then
+    local -a existing_files=()
+    local f
+    for f in "${untracked_files[@]}"; do
+      [[ -f "$repo_root/$f" ]] && existing_files+=("$repo_root/$f")
+    done
+    if (( ${#existing_files} > 0 )); then
+      untracked_lines=$(awk 'END {print NR+0}' "${existing_files[@]}" 2>/dev/null)
+      untracked_lines=${untracked_lines:-0}
+    fi
   fi
 
-  _GIT_LINE_ADDED=$(( staged_added + unstaged_added + untracked_lines ))
-  _GIT_LINE_REMOVED=$(( staged_removed + unstaged_removed ))
+  local total_added=$(( staged_added + unstaged_added + untracked_lines ))
+  local total_removed=$(( staged_removed + unstaged_removed ))
 
-  mkdir -p "$GIT_LINE_STATS_CACHE_DIR" 2>/dev/null
-  printf '%d\n%d\n' "$_GIT_LINE_ADDED" "$_GIT_LINE_REMOVED" > "$cache_file"
+  [[ -d "$GIT_LINE_STATS_CACHE_DIR" ]] || mkdir -p "$GIT_LINE_STATS_CACHE_DIR" 2>/dev/null
+  local tmp_file="${cache_file}.tmp.$$"
+  printf '%d\n%d\n' "$total_added" "$total_removed" > "$tmp_file" && mv -f "$tmp_file" "$cache_file"
+}
+
+function __git_line_stats_async_done() {
+  local fd=$1
+  zle -F "$fd"
+  exec {fd}<&-
+  unset _GIT_LINE_STATS_ASYNC_FD _GIT_LINE_STATS_ASYNC_REPO
+
+  # Re-render prompt using the freshly written cache (0 forks, no re-trigger)
+  if [[ -n "$VCS_STATUS_WORKDIR" ]]; then
+    _GIT_LINE_STATS_NO_REFRESH=1 gitstatus_prompt_update
+    __update_tz_prompt
+    zle && zle reset-prompt
+  fi
+}
+
+function __git_line_stats() {
+  typeset -g _GIT_LINE_ADDED=0
+  typeset -g _GIT_LINE_REMOVED=0
+
+  local repo_root="$1"
+  if [[ -z "$repo_root" ]]; then
+    repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
+  fi
+
+  local cache_key="${repo_root//[^a-zA-Z0-9._-]/_}"
+  (( $#cache_key > 200 )) && cache_key="${cache_key[-200,-1]}"
+  local cache_file="${GIT_LINE_STATS_CACHE_DIR}/${cache_key}.cache"
+
+  local -a st
+  local cache_fresh=0
+  if [[ -r "$cache_file" ]]; then
+    { read -r _GIT_LINE_ADDED; read -r _GIT_LINE_REMOVED } < "$cache_file"
+    if zstat -A st +mtime -- "$cache_file" 2>/dev/null; then
+      (( EPOCHSECONDS - st[1] < GIT_LINE_STATS_CACHE_TTL )) && cache_fresh=1
+    fi
+  fi
+  (( cache_fresh || _GIT_LINE_STATS_NO_REFRESH )) && return 0
+
+  # Refresh stale/missing cache asynchronously so the prompt never blocks
+  if [[ -o zle && -t 0 ]]; then
+    # Avoid duplicate concurrent refreshes for the same repo
+    if (( ${+_GIT_LINE_STATS_ASYNC_FD} )); then
+      [[ "$_GIT_LINE_STATS_ASYNC_REPO" == "$repo_root" ]] && return 0
+      zle -F "$_GIT_LINE_STATS_ASYNC_FD" 2>/dev/null
+      exec {_GIT_LINE_STATS_ASYNC_FD}<&- 2>/dev/null
+    fi
+    typeset -g _GIT_LINE_STATS_ASYNC_REPO="$repo_root"
+    local fd
+    exec {fd}< <(__git_line_stats_compute "$repo_root" "$cache_file")
+    typeset -gi _GIT_LINE_STATS_ASYNC_FD=$fd
+    zle -F "$fd" __git_line_stats_async_done
+  else
+    __git_line_stats_compute "$repo_root" "$cache_file"
+    [[ -r "$cache_file" ]] && { read -r _GIT_LINE_ADDED; read -r _GIT_LINE_REMOVED } < "$cache_file"
+  fi
 }
 
 function gitstatus_prompt_update() {
@@ -175,6 +218,11 @@ function gitstatus_prompt_update() {
   # emulate -L zsh
   typeset -g  GITSTATUS_PROMPT=''
   typeset -gi GITSTATUS_PROMPT_LEN=0
+
+  # Complete async gitstatusd handshake started in tizee-prompt.zsh (no-op once ready)
+  if (( _GITSTATUS_STATE_MY != 2 )); then
+    gitstatus_start -s -1 -u -1 -c -1 -d -1 'MY' || return 1
+  fi
 
   # Call gitstatus_query synchronously. Note that gitstatus_query can also be called
   # asynchronously; see documentation in gitstatus.plugin.zsh.
@@ -250,10 +298,11 @@ function gitstatus_prompt_update() {
   GITSTATUS_PROMPT_LEN="${(m)#visible_git_prompt}"
 }
 
-# Start gitstatusd instance with name "MY". The same name is passed to
-# gitstatus_query in gitstatus_prompt_update. The flags with -1 as values
-# enable staged, unstaged, conflicted and untracked counters.
-gitstatus_stop 'MY' && gitstatus_start -s -1 -u -1 -c -1 -d -1 'MY'
+# Start gitstatusd asynchronously so it boots in parallel with plugins and compinit.
+# Skip when stdin is not a TTY (e.g., `zsh -i -c exit` where `setopt monitor` fails).
+if [[ -o interactive && -t 0 ]]; then
+  gitstatus_stop 'MY' && gitstatus_start -a -s -1 -u -1 -c -1 -d -1 'MY'
+fi
 # }}}
 # On every prompt, fetch git status and set GITSTATUS_PROMPT.
 autoload -Uz add-zsh-hook
@@ -278,10 +327,11 @@ function __compress_path() {
     dir=""
   fi
 
-  # Compress parent directories
+  # Compress parent directories (pure zsh, no external tr fork)
   if [[ -n "$dir" ]]; then
-    for part in $(echo "$dir" | /usr/bin/tr "/" " "); do
-      compressed+="/${part:0:1}"
+    local part
+    for part in "${(@s:/:)dir}"; do
+      [[ -n "$part" ]] && compressed+="/${part:0:1}"
     done
   fi
 

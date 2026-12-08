@@ -23,16 +23,17 @@ _yogit_color_red="\033[0;31m"
 _yogit_color_cyan="\033[0;36m"
 _yogit_color_magenta="\033[0;35m"
 _yogit_color_bold="\033[1m"
-# Detect the number of CPU cores (cached)
-if (( ! ${+CORES} )); then
+# Detect the number of CPU cores lazily on first clone call
+function yogit::_init_cores() {
+  (( ${+CORES} )) && return
   if (( ${+commands[nproc]} )); then
-    CORES=$(nproc)  # Linux
+    typeset -g CORES=$(nproc)  # Linux
   elif (( ${+commands[sysctl]} )); then
-    CORES=$(sysctl -n hw.ncpu)  # macOS
+    typeset -g CORES=$(sysctl -n hw.ncpu)  # macOS
   else
-    CORES=8  # Fallback to 8 if detection fails
+    typeset -g CORES=8  # Fallback to 8 if detection fails
   fi
-fi
+}
 
 # Check for required commands (run once only)
 if (( ! ${+_YOGIT_DEPS_CHECKED} )); then
@@ -563,6 +564,7 @@ alias "${_yogit_basic_prefix}st"='git status'
 # shallow clone with --depth 1
 # supports self-hosted git repo url, github, gitlab and etc.
 function yogit::shallowclone() {
+  yogit::_init_cores
   yogit::info "Cloning with --depth 1 --recurse-submodules -j${CORES} --shallow-submodules"
 
   if [[ $# -lt 1 ]]; then
@@ -601,6 +603,7 @@ function yogit::shallowclone_github_gitlab() {
     return 1
   fi
 
+  yogit::_init_cores
   yogit::info "Cloning with --depth 1 --recurse-submodules -j${CORES} --shallow-submodules"
   if [[ $# -gt 1 ]]; then
     yogit::info "Cloning ${organ}/${repo_name} with additional arguments: ${*[2,-1]}..."
@@ -760,6 +763,7 @@ function yogit::ghclone(){
     fi
   fi
 
+  yogit::_init_cores
   if $use_default_dir; then
     git clone --depth 1 --recurse-submodules -j${CORES} --shallow-submodules "$clone_url" "$@" "$dest_dir"
   else
