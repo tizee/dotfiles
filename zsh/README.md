@@ -1,7 +1,8 @@
 # tz-zshconfig
 
-Hand-rolled zsh config. Startup: ~40ms interactive, ~48ms login (see
-[PERFORMANCE.md](./PERFORMANCE.md) for methodology and techniques).
+Hand-rolled zsh config. Startup: **~12ms** interactive, **~15ms** login (`-c exit`),
+**~34–40ms** real PTY to first prompt (see [PERFORMANCE.md](./PERFORMANCE.md) for
+methodology, real-PTY benchmarks, and techniques).
 
 ## Why not use `oh-my-zsh`?
 
@@ -34,10 +35,12 @@ compilation) lives in [PERFORMANCE.md](./PERFORMANCE.md).
 hyperfine --warmup 3 'zsh -i -c exit' 'zsh -l -i -c exit'
 ```
 
-| Scenario | Mean |
-|----------|------|
-| `zsh -i` (tmux pane) | ~40ms |
-| `zsh -l -i` (new terminal) | ~48ms |
+| Scenario | Mean / Median |
+|----------|---------------|
+| `zsh -i -c exit` (interactive) | **12.4 ms** |
+| `zsh -l -i -c exit` (login) | **14.6 ms** |
+| Real PTY `zsh -i` to first `➜` (`/tmp` / dirty git) | **29.1 ms** / **34.4 ms** |
+| Real PTY `zsh -li` to first `➜` (`/tmp` / dirty git, logo+fortune) | **33.6 ms** / **40.0 ms** |
 
 ## Directory Structure
 
@@ -55,10 +58,12 @@ zsh/
 
 The `~/.zshrc` loads components in this order:
 
-1. **Environment setup** - `ZSHDIR`, paths
-2. **Plugins** (`~/.config/zsh/plugins/*.plugin.zsh`) - Loaded early
-3. **Completion system** (`compinit`) - Loaded after plugins
-4. **Additional configs** (fzf, themes, etc.)
+1. **Prompt & async gitstatus** (`zsh/tizee-prompt.zsh`) - Spawns `gitstatusd` asynchronously (`-a`) so it boots in parallel with the rest of startup
+2. **Environment & options** - `ZSHDIR`, history, globbing
+3. **Editing plugins** - `zsh-autosuggestions` loaded eagerly; `zsh-syntax-highlighting` deferred past first prompt via `zle -F`
+4. **Plugins & widgets** (`~/.config/zsh/plugins/*.plugin.zsh`, `widgets/*.widget.zsh`) - Loaded before `compinit`
+5. **Completion system** (`compinit -C`) - Loaded from compiled `~/.zcompdump.zwc`
+6. **Utility scripts** (`functions.zsh`, `mangit.zsh`, `env-loader.zsh`, `tabtab`)
 
 ### Critical: Plugin Loading Order
 

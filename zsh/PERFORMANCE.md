@@ -29,17 +29,46 @@ History:
 
 Never optimize blind. The loop is:
 
-1. **Measure the whole**: wall-clock startup time with statistical rigor.
+1. **Measure the whole (both `-c exit` and real PTY)**: wall-clock startup time
+   with statistical rigor.
 
    ```sh
+   # Fast shell-init check (zshenv + zprofile + zshrc + zlogin):
    hyperfine --warmup 3 --runs 15 'zsh -i -c exit' 'zsh -l -i -c exit'
    # or without hyperfine:
    ./benchmark-shell-startup.zsh 10
    ```
 
-   Benchmark *both* shell flavors. `zsh -i` covers tmux panes (zshenv + zshrc);
-   `zsh -l -i` covers new terminal windows (zshenv + zprofile + zshrc + zlogin).
-   A hotspot in zprofile is invisible to an interactive-only benchmark.
+   Benchmark *both* shell flavors *and* a real PTY:
+   - `zsh -i -c exit` covers non-login init (`zshenv` + `zshrc`).
+   - `zsh -l -i -c exit` adds `zprofile` + `zlogin` (but skips TTY-only prologue,
+     `gitstatus_start`, and `precmd`).
+   - **Real PTY to first prompt (`➜`)** measures what you actually feel in a
+     terminal window or tmux pane — including `zlogin` TTY output, `gitstatusd`
+     handshake, and every `precmd` hook:
+
+   ```sh
+   python3 -c '
+   import os, pty, select, time, subprocess, fcntl, termios, struct
+   def run(cmd, cwd):
+       m, s = pty.openpty()
+       fcntl.ioctl(s, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
+       env = {k: v for k, v in os.environ.items() if k != "TMUX"}
+       t0 = time.perf_counter()
+       p = subprocess.Popen(cmd, stdin=s, stdout=s, stderr=s, cwd=cwd, env=env, close_fds=True)
+       os.close(s); buf = b""
+       while select.select([m], [], [], 5.0)[0]:
+           buf += os.read(m, 4096)
+           if b"\xe2\x9e\x9c" in buf: break
+       dt = (time.perf_counter() - t0) * 1000
+       os.write(m, b"exit\r"); os.close(m); p.wait(timeout=2)
+       return dt
+   for label, cmd, cwd in [("zsh -i /tmp", ["zsh", "-i"], "/tmp"),
+                           ("zsh -li cwd", ["zsh", "-li"], os.getcwd())]:
+       rs = sorted(run(cmd, cwd) for _ in range(5))
+       print(f"{label:14s} median={rs[2]:5.1f}ms  runs={[round(x,1) for x in rs]}")
+   '
+   ```
 
 2. **Profile the parts**: find where the time goes.
 
@@ -70,8 +99,8 @@ Never optimize blind. The loop is:
 
 `compinit` scans every directory in `$fpath` and runs `compaudit` security
 checks (~20ms). `compinit -C` skips all of that and just reads the cached
-`~/.zcompdump` (~7ms). This config takes the fast path when the dump is less
-than 24 hours old:
+`~/.zcompdump` (~9.4ms raw, **~1.7ms** once compiled to `~/.zcompdump.zwc`).
+This config takes the fast path when the dump is less than 24 hours old:
 
 ```zsh
 if [[ -f "$HOME/.zcompdump"(#qNmh-24) ]]; then
@@ -110,26 +139,40 @@ export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$PATH"
 This is safe here because `setopt noglobalrcs` (zshenv) already skips
 `/etc/zprofile`'s path_helper, so PATH is fully hand-assembled anyway.
 
-The same pattern applies to any `eval "$(X init zsh)"` (rbenv, pyenv, conda,
-mamba, zoxide...): either inline the static parts, cache the output to a file
-and source it, or lazy-load behind a wrapper function. The commented-out
-conda/mamba/rbenv blocks in zshrc are casualties of this rule.
+The same pattern applies to `/usr/libexec/java_home -v 17` (**~9.7ms** on every
+login shell) and any `eval "$(X init zsh)"` (rbenv, pyenv, conda, mamba,
+zoxide...). In `zprofile`, `JAVA_HOME` checks the static JDK path first and
+falls back to `java_home` only if the JDK moves or is upgraded:
+
+```zsh
+if [[ -d "/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home" ]]; then
+  export JAVA_HOME="/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home"
+else
+  export JAVA_HOME=$(/usr/libexec/java_home -v 17)
+fi
+```
+
+The commented-out conda/mamba/rbenv blocks in `zshrc` are earlier casualties of
+the same rule.
 
 ### 3. Prefer zsh builtins over forks
 
 Every `$(command)` costs a fork+exec, roughly 1-3ms each on macOS. Zsh has
 builtin equivalents for most startup-time queries:
 
-| Fork | Builtin replacement | Where used |
-|------|--------------------|------------|
-| `$(uname -s)` | `case $OSTYPE in darwin*)...` | zshenv |
-| `$(tty)` | `$TTY` | zprofile (`GPG_TTY`) |
-| `$(date)` | `print -P '%D{...}'` (prompt expansion) | zprofile banner |
-| `uname -r \| grep microsoft` | guard with `$is_Linux` first | zprofile WSL check |
-| `$(dirname $0)` | `${0:h}` / `${${(%):-%N}:A:h}` | zshrc prompt path |
-| `command -v x` (external) | `(( ${+commands[x]} ))` | zshrc tmux check |
-
-Individually small; collectively ~8ms on the login path.
+| Fork | Builtin / lazy replacement | Where used | Saved |
+|------|----------------------------|------------|-------|
+| `$(uname -s)` | `case $OSTYPE in darwin*)...` | `zshenv` | ~2 ms |
+| `$(tty)` | `$TTY` | `zprofile` (`GPG_TTY`) | ~2 ms |
+| `$(date)` | `print -P '%D{...}'` | `zprofile` banner | ~2 ms |
+| `$(uname -r \| grep microsoft)` | `[[ $SYSTEM == Linux && -r /proc/version && "$(</proc/version)" == *[Mm]icrosoft* ]]` | `zprofile`, `tizee-prompt.zsh` | ~4.2 ms |
+| `$(dirname $0)` | `${0:h}` / `${${(%):-%N}:A:h}` | `zshrc` prompt path | ~2 ms |
+| `if $(which cmake)` *(bug: ran `cmake`!)* | `(( ${+commands[cmake]} ))` | `alias.plugin.zsh` | ~4.7 ms |
+| `[[ "$(command -v exa)" ]]` | `(( ${+commands[exa]} ))` | `alias.plugin.zsh` | ~0.5 ms |
+| `CORES=$(sysctl -n hw.ncpu)` at load | lazy `yogit::_init_cores` on clone call | `yogit.plugin.zsh` | ~1.8 ms |
+| `git rev-parse` + `md5` + `stat` + `head` + `tail` | `$VCS_STATUS_WORKDIR` + pure zsh key + `zstat` + `read` | `tizee-prompt.zsh` (`__git_line_stats`) | ~17.0 ms |
+| `$(echo "$dir" \| /usr/bin/tr "/" " ")` | `"${(@s:/:)dir}"` | `tizee-prompt.zsh` (`__compress_path`) | ~2 ms |
+| `$(tput cols)` / `$(tput lines)` | `$COLUMNS` / `$LINES` guarded by `[[ -t 1 ]]` | `zlogin` | ~8.4 ms (non-TTY) |
 
 ### 4. Defer non-critical plugin loading past first prompt (`zle -F`)
 
