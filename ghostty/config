@@ -50,10 +50,10 @@
 #
 # Changing this configuration at runtime will only affect new terminals, i.e.
 # new windows, tabs, etc.
-font-family = JetBrains Maple Mono
-font-family-bold = JetBrains Maple Mono
-font-family-italic = JetBrains Maple Mono
-font-family-bold-italic = JetBrains Maple Mono
+font-family = Maple Mono NF
+font-family-bold = Maple Mono Bold
+font-family-italic = Maple Mono Light
+font-family-bold-italic = Maple Mono Italic
 # The named font style to use for each of the requested terminal font styles.
 # This looks up the style based on the font style string advertised by the
 # font itself. For example, "Iosevka Heavy" has a style of "Heavy".
