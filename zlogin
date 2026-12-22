@@ -105,7 +105,8 @@ function zwc_watcher() {
     do
         [[ "$f" == *.zwc ]] && continue
         if [[ -s "$f" && (! -s "${f}.zwc" || "$f" -nt "${f}.zwc") ]]; then
-            zcompile "$f" 2>/dev/null
+            # -U: the output must not depend on the aliases of the compiling shell
+            zcompile -U "$f" 2>/dev/null
         fi
     done
 

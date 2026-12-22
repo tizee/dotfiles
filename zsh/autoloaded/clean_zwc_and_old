@@ -6,7 +6,7 @@ function __clean_zwc() {
   local -a zwc_files old_files
   zwc_files=($(fd --hidden --no-ignore -e '.zwc'))
   old_files=($(fd --hidden --no-ignore -e '.old'))
-  rm -i ${zwc_files[@]} ${old_files[@]}
+  trash -v -i ${zwc_files[@]} ${old_files[@]}
 }
 
 __clean_zwc

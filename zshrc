@@ -197,7 +197,12 @@ autoload -U +X bashcompinit && bashcompinit
 function __cd_hook_list_files() {
   # do not override user defined options
   emulate -L zsh
-  ls -al
+  # Do not rely on the `ls` alias: compiled .zwc files may not expand it
+  if (( ${+commands[exa]} )); then
+    exa -al --color auto -s modified --group-directories-first
+  else
+    command ls -al
+  fi
 }
 
 # zshbuiltin variable

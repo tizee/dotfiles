@@ -64,7 +64,7 @@ extract() {
 				cd "$extract_dir"; ar vx "../${1}" > /dev/null
 				cd control; tar xzvf ../control.tar.gz
 				cd ../data; extract ../data.tar.*
-				cd ..; rm *.tar.* debian-binary
+				cd ..; trash -v *.tar.* debian-binary
 				cd ..
 			;;
 			(*.zst) unzstd "$1" ;;
@@ -75,7 +75,7 @@ extract() {
 		esac
 
 		(( success = $success > 0 ? $success : $? ))
-		(( $success == 0 )) && (( $remove_archive == 0 )) && rm "$1"
+		(( $success == 0 )) && (( $remove_archive == 0 )) && trash -v "$1"
 		shift
 	done
 }

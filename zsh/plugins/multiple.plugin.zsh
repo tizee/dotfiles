@@ -26,11 +26,11 @@ function mload(){
 function mreset(){
   export MULTIPLE_MOVE_ITEMS=()
   if [[ -e /tmp/mmove.items ]]; then
-    rm -v /tmp/mmove.items
+    command rm -v /tmp/mmove.items
   fi
   export MULTIPLE_COPY_ITEMS=()
   if [[ -e /tmp/mcopy.items ]]; then
-    rm -v /tmp/mcopy.items
+    command rm -v /tmp/mcopy.items
   fi
 }
 
@@ -132,7 +132,7 @@ function mpaste(){
       unset MULTIPLE_MOVE_ITEMS
       # remove temp file if presents
       if [[ -e /tmp/mmove.items ]]; then
-        rm -v /tmp/mmove.items
+        command rm -v /tmp/mmove.items
       fi
     elif [[ ! -z $MULTIPLE_COPY_ITEMS ]]; then
       local missing_files=()

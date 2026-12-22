@@ -39,7 +39,7 @@ function vcfg() {
       nginx)
         $tmp_editor "/usr/local/etc/nginx/nginx.conf"
         # auto reload
-        ngireload
+        nginx -s reload
         ;;
       hosts)
         sudo $tmp_editor "/etc/hosts"

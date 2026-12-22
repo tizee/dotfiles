@@ -84,17 +84,17 @@ if [[ -z $SYSTEM ]]; then
 fi
 
 # Setup open command (only once)
-if (( ! ${+functions[_yogit_open]} )) && ! alias _yogit_open &>/dev/null; then
+if (( ! ${+functions[_yogit_open]} )); then
   if [[ $SYSTEM == Darwin ]]; then
-    alias _yogit_open='open'
+    function _yogit_open() { open "$@" }
   elif [[ $SYSTEM == Linux ]]; then
-    alias _yogit_open='xdg-open'
+    function _yogit_open() { xdg-open "$@" }
   else
     # Fallback detection for other systems
     if (( ${+commands[xdg-open]} )); then
-      alias _yogit_open='xdg-open'
+      function _yogit_open() { xdg-open "$@" }
     elif (( ${+commands[open]} )); then
-      alias _yogit_open='open'
+      function _yogit_open() { open "$@" }
     else
       function _yogit_open() {
         yogit::error "Could not find a suitable 'open' command for your system"
