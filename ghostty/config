@@ -51,9 +51,9 @@
 # Changing this configuration at runtime will only affect new terminals, i.e.
 # new windows, tabs, etc.
 font-family = Maple Mono NF
-font-family-bold = Maple Mono Bold
-font-family-italic = Maple Mono Light
-font-family-bold-italic = Maple Mono Italic
+font-family-bold = Maple Mono NF
+font-family-italic = Maple Mono NF
+font-family-bold-italic = Maple Mono NF
 # The named font style to use for each of the requested terminal font styles.
 # This looks up the style based on the font style string advertised by the
 # font itself. For example, "Iosevka Heavy" has a style of "Heavy".
