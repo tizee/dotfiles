@@ -43,7 +43,8 @@ if [[ $- == *i* && -t 1 ]]; then
         [[ -d "${out:h}" ]] || mkdir -p "${out:h}" 2>/dev/null
         local tmp="${out}.tmp.$$"
         if $small; then
-          fortune -s "${quotes[@]}" 2>/dev/null | fold -s -w $((cols - 2)) > "$tmp"
+          # Bilingual quotes exceed the 160-byte default of -s; fortune hangs when a file has no match
+          fortune -n 400 -s "${quotes[@]}" 2>/dev/null | fold -s -w $((cols - 2)) > "$tmp"
         else
           fortune "${quotes[@]}" 2>/dev/null | bubblesay > "$tmp"
         fi
