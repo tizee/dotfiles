@@ -256,6 +256,7 @@ enabled = true
 
 # FEAT-541/542: implicit session isolation
 [agent.worktree]
+mode = "auto"
 seed = [
     "target/debug/deps",
     "target/debug/.fingerprint",
