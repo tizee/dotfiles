@@ -7,11 +7,11 @@ model_auto_compact_token_limit = 233000
 personality = "pragmatic"
 web_search = "live"
 
-model = "gpt-5.5"
+model = "gpt-5.6-sol"
 preferred_auth_method = "chatgpt" # chatgpt/apikey
 
 #show_raw_agent_reasoning = false
-model_reasoning_effort = "high"
+model_reasoning_effort = "medium"
 model_reasoning_summary = "detailed"
 
 cache_size_mb = 128
@@ -21,6 +21,9 @@ cache_compression = true
 
 #model_provider = "openrouter"
 #profile = "openrouter"
+
+notify = ["/Users/tizee/projects/project-conf/dotfiles/tizee-dotfiles/codex/computer-use/Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient", "turn-ended"]
+service_tier = "default"
 
 [profiles.openrouter]
 model = "openai/gpt-5.4"
@@ -41,6 +44,7 @@ shell_snapshot = true
 steer = true
 multi_agent = true
 fast_mode = true
+js_repl = false
 # responses_websockets_v2 = true
 
 [mcp_servers.nowledge-mem]
@@ -50,6 +54,32 @@ tool_timeout_sec = 45
 
 [mcp_servers.nowledge-mem.http_headers]
 APP = "Codex"
+
+[mcp_servers.node_repl]
+args = []
+command = "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl"
+startup_timeout_sec = 120
+
+[mcp_servers.node_repl.env]
+NODE_REPL_NATIVE_PIPE_CONNECT_TIMEOUT_MS = "1000"
+NODE_REPL_NODE_MODULE_DIRS = "/Applications/ChatGPT.app/Contents/Resources/cua_node/lib/node_modules"
+NODE_REPL_NODE_PATH = "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node"
+NODE_REPL_TRUSTED_CODE_PATHS = "/Users/tizee/.codex"
+CODEX_HOME = "/Users/tizee/.codex"
+NODE_REPL_TRUSTED_BROWSER_CLIENT_SHA256S = "6d25aa7656feac858f3a3bdaea5bcbab0dbfd426c9de8e6931ce90c399ee8e4f,cf732b4a285497bfd7e75a2ac14879bce9ae644eb4e1babeb17bb6a840dfc9bd"
+BROWSER_USE_AVAILABLE_BACKENDS = "chrome,iab"
+NODE_REPL_INSTRUCTIONS_USE_CASE_BROWSER = "Control the in-app browser in conjunction with the Browser Plugin."
+NODE_REPL_INSTRUCTIONS_USE_CASE_CHROME = "Control the Chrome browser in conjunction with the Chrome Plugin. Prefer this method of controlling Chrome over alternatives (such as Computer Use) unless the user explicitly mentions an alternative."
+NODE_REPL_INSTRUCTIONS_USE_CASE_COMPUTER_USE = "Control desktop apps on macOS through Computer Use."
+BROWSER_USE_CODEX_APP_BUILD_FLAVOR = "prod"
+BROWSER_USE_CODEX_APP_VERSION = "26.707.72221"
+CODEX_CLI_PATH = "/Applications/ChatGPT.app/Contents/Resources/codex"
+
+[mcp_servers.computer-use]
+command = "./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient"
+args = ["mcp"]
+cwd = "."
+enabled = false
 
 [projects."/Users/tizee/projects/project-conf/dotfiles/tizee-dotfiles"]
 trust_level = "untrusted"
@@ -81,11 +111,59 @@ trust_level = "trusted"
 [projects."/Users/tizee/projects/project-AI/tools/ai-proxy.tizee"]
 trust_level = "trusted"
 
+[projects."/Users/tizee/projects/project-AI/playground/2188cc"]
+trust_level = "trusted"
+
+[projects."/Users/tizee/projects/project-AI/agents/evot.evotai"]
+trust_level = "trusted"
+
+[projects."/Users/tizee/projects/project-AI/tools/defuddle.kepano"]
+trust_level = "trusted"
+
+[projects."/Users/tizee/projects/project-tampermonkey-scripts/tizee-scripts/grab-hide"]
+trust_level = "trusted"
+
+[projects."/Users/tizee/projects/project-AI/models"]
+trust_level = "trusted"
+
+[projects."/Users/tizee/projects/project-AI/models/rvc-mlx-realtime.tizee"]
+trust_level = "trusted"
+
+[projects."/Users/tizee/projects/project-AI/agents/codex.openai"]
+trust_level = "trusted"
+
+[projects."/Users/tizee/projects/project-AI/playground/fun"]
+trust_level = "trusted"
+
+[projects."/Users/tizee/projects/project-AI/tools/ai-proxy-go.tizee"]
+trust_level = "trusted"
+
+[projects."/Users/tizee/projects/project-AI/playground/claude-reverse"]
+trust_level = "trusted"
+
+[projects."/Users/tizee/projects/project-AI/playground/reverse-ext"]
+trust_level = "trusted"
+
+[projects."/Users/tizee/projects/project-c/tmux"]
+trust_level = "trusted"
+
+[projects."/Users/tizee/projects/project-AI/agents/kimi-code.MoonshotAI"]
+trust_level = "trusted"
+
+[projects."/Users/tizee/projects/project-AI/agents/pi-mono.badlogic"]
+trust_level = "trusted"
+
+[projects."/Users/tizee/projects/project-term/opentui.anomalyco"]
+trust_level = "trusted"
+
 [tui]
 status_line = ["model-with-reasoning", "five-hour-limit", "weekly-limit", "project-root", "git-branch", "context-remaining", "context-used", "context-window-size"]
+session_picker_view = "comfortable"
+screen_reader_detection_done = true
 
 [tui.model_availability_nux]
 "gpt-5.5" = 4
+"gpt-5.6-sol" = 4
 
 [model_providers.anyrouter]
 name = "Any Router"
@@ -107,6 +185,53 @@ wire_api = "responses"
 experimental_use_freeform_apply_patch = false
 include_apply_patch_tool = false
 
+[notice]
+hide_rate_limit_model_nudge = true
+
 [notice.model_migrations]
 "gpt-5.4" = "gpt-5.5"
 
+[desktop]
+appearanceTheme = "system"
+followUpQueueMode = "queue"
+dock-icon-preference = "codex-system"
+
+[desktop.open-in-target-preferences]
+global = "fileManager"
+
+[desktop.open-in-target-preferences.perPath]
+"/Users/tizee/projects/project-AI/tools/claude-code-proxy.tizee" = "fileManager"
+
+[marketplaces.openai-bundled]
+last_updated = "2026-07-15T07:36:45Z"
+source_type = "local"
+source = "/Users/tizee/projects/project-conf/dotfiles/tizee-dotfiles/codex/.tmp/bundled-marketplaces/openai-bundled"
+
+[marketplaces.openai-primary-runtime]
+last_updated = "2026-07-13T08:26:45Z"
+source_type = "local"
+source = "/Users/tizee/.cache/codex-runtimes/codex-primary-runtime/plugins/openai-primary-runtime"
+
+[plugins."documents@openai-primary-runtime"]
+enabled = true
+
+[plugins."pdf@openai-primary-runtime"]
+enabled = true
+
+[plugins."spreadsheets@openai-primary-runtime"]
+enabled = true
+
+[plugins."presentations@openai-primary-runtime"]
+enabled = true
+
+[plugins."template-creator@openai-primary-runtime"]
+enabled = true
+
+[plugins."sites@openai-bundled"]
+enabled = true
+
+[plugins."visualize@openai-bundled"]
+enabled = true
+
+[plugins."browser@openai-bundled"]
+enabled = true
