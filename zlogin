@@ -48,7 +48,8 @@ if [[ $- == *i* && -t 1 ]]; then
         else
           fortune "${quotes[@]}" 2>/dev/null | bubblesay > "$tmp"
         fi
-        [[ -s "$tmp" ]] && mv -f "$tmp" "$out" || rm -f "$tmp"
+        # `command` skips the interactive aliases (mv -v, rm -v / trash -v)
+        [[ -s "$tmp" ]] && command mv -f "$tmp" "$out" || command rm -f "$tmp"
       }
 
       if [[ -s "$_fortune_cache_file" ]]; then
