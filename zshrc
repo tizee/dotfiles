@@ -208,6 +208,15 @@ function __cd_hook_list_files() {
 # zshbuiltin variable
 chpwd_functions=(${chpwd_functions[@]} "__cd_hook_list_files")
 
+# Report the working directory via OSC 7 (Rex new tab/pane, tmux pane_path)
+function __report_cwd_osc7() {
+  emulate -L zsh
+  setopt extendedglob no_multibyte
+  local MATCH MBEGIN MEND
+  printf '\e]7;file://%s%s\e\\' "$HOST" "${PWD//(#m)[^a-zA-Z0-9\/._~-]/%${(l:2::0:)$(( [##16] #MATCH ))}}"
+}
+add-zsh-hook precmd __report_cwd_osc7
+
 # rbenv init make the startup slow down
 # eval "$(rbenv init - zsh)"
 
