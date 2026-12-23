@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """
 Validate file paths for security and safety
-Blocks: path traversal, sensitive files, and git directory modifications
+Blocks: path traversal, sensitive files, git directory modifications,
+and reads of JSON files that contain credentials
 """
 
 import json
 import sys
+from pathlib import Path
+
+from secret_scan import check_file
 
 # Define validation rules for sensitive files and directories
 SENSITIVE_PATTERNS = [
@@ -62,6 +66,8 @@ def main():
 
     # Validate the file path
     issues = validate_file_path(file_path)
+    if tool_name == "Read" and not issues:
+        issues = check_file(Path(file_path))
 
     if issues:
         for message in issues:

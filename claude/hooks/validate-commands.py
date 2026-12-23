@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
 Validate bash commands to prevent use of legacy tools
-Blocks: grep (without pipes), and other unsafe patterns
+Blocks: unsafe patterns, and commands that print credentials from JSON files
 """
 
 import json
 import re
 import sys
+
+from secret_scan import check_command
 
 # Define validation rules as a list of (regex pattern, message) tuples
 VALIDATION_RULES = [
@@ -46,6 +48,7 @@ def main():
 
     # Validate the command
     issues = validate_command(command)
+    issues += check_command(command, input_data.get("cwd", "."))
 
     if issues:
         for message in issues:
