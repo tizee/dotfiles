@@ -513,12 +513,8 @@ if $is_macOS; then
   export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$PATH"
 
   PATH="$HOME/Android/sdk/platform-tools/:$PATH"
-  # zig lang
-  export PATH="$HOME/project-zig/zig/build/stage3/bin:$PATH"
   # figlet font
   export FIGLET_FONTDIR="$HOME/projects/project-doc/figlet-fonts"
-  # openFrameworks
-  export OF_ROOT="$HOME/projects/project-creative-art/openFrameworks"
   # python llm cli
   # classic,dots,arrows/blocks/pulse/bouncing/circle/square/triangle/diamond
   export LLM_GITHOOK_SKIP=1

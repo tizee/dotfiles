@@ -166,7 +166,7 @@ Plug 'liuchengxu/vista.vim'
 " ===> AI {{{
 
 " simple inline AI chat
-Plug '~/projects/project-vim/tizee-plugins/llm.nvim'
+Plug '~/projects/tizee-vim-plugins/llm.nvim'
 
 " }}}
 
